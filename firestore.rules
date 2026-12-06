@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function googleUser() {
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider == 'google.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function admin() {
+      return googleUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.token.email));
+    }
+
+    function application() {
+      return get(/databases/$(database)/documents/applications/$(request.auth.uid)).data;
+    }
+
+    function roleAllows(feature) {
+      let policyPath = /databases/$(database)/documents/settings/permissions;
+      let role = application().role;
+      return application().status == 'approved' && exists(policyPath) &&
+        (role == 'parent' || role == 'student') && get(policyPath).data[role][feature] == true;
+    }
+
+    function allowed(feature) {
+      return googleUser() &&
+        exists(/databases/$(database)/documents/applications/$(request.auth.uid)) && roleAllows(feature);
+    }
+
+    function personalFeature(feature) {
+      return feature in ['score', 'homework', 'attendance', 'award'];
+    }
+
+    function validReview() {
+      let data = request.resource.data;
+      let studentId = data.get('studentId', '');
+      return data.diff(resource.data).affectedKeys().hasOnly(['status', 'studentId']) &&
+        data.status in ['approved', 'rejected', 'revoked'] &&
+        (data.status == 'approved'
+          ? studentId is string && studentId.matches('^[A-Za-z0-9_-]{1,80}$') &&
+            exists(/databases/$(database)/documents/students/$(studentId))
+          : studentId == resource.data.get('studentId', ''));
+    }
+
+    function validApplication() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['name', 'email', 'role', 'childName', 'seat', 'status', 'createdAt']) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
+        data.email == request.auth.token.email && data.status == 'pending' &&
+        data.createdAt == request.time &&
+        ((data.role == 'student' && data.childName == '' && data.seat == '') ||
+          (data.role == 'parent' && data.childName is string && data.childName.size() > 0 &&
+            data.childName.size() <= 60 && data.seat is string && data.seat.matches('[1-9][0-9]{0,2}')));
+    }
+
+    function validPermissions(p) {
+      return p.keys().hasOnly(['contact', 'score', 'homework', 'messageboard', 'attendance', 'award', 'chart', 'role']) &&
+        p.contact is bool && p.score is bool && p.homework is bool && p.messageboard is bool &&
+        p.attendance is bool && p.award is bool && p.chart is bool && p.role is bool;
+    }
+
+    match /admins/{email} {
+      allow get: if googleUser() && email == request.auth.token.email;
+    }
+
+    match /applications/{uid} {
+      allow get: if admin() || (googleUser() && uid == request.auth.uid);
+      allow list: if admin();
+      allow create: if googleUser() && uid == request.auth.uid && validApplication();
+      allow update: if admin() && validReview();
+    }
+
+    match /settings/permissions {
+      allow get: if true;
+      allow create, update: if admin() &&
+        request.resource.data.keys().hasOnly(['guest', 'parent', 'student']) &&
+        validPermissions(request.resource.data.guest) && !request.resource.data.guest.messageboard &&
+        !request.resource.data.guest.score && !request.resource.data.guest.homework &&
+        !request.resource.data.guest.attendance && !request.resource.data.guest.award &&
+        validPermissions(request.resource.data.parent) && validPermissions(request.resource.data.student);
+    }
+
+    match /students/{studentId} {
+      allow read: if admin();
+      allow create: if admin() &&
+        request.resource.data.keys().hasOnly(['name', 'seat']) &&
+        request.resource.data.name is string && request.resource.data.name.size() > 0 &&
+        request.resource.data.name.size() <= 60 &&
+        request.resource.data.seat is string && request.resource.data.seat.matches('^[1-9][0-9]{0,2}$') &&
+        studentId == 'seat-' + request.resource.data.seat;
+
+      match /records/{feature} {
+        allow get: if personalFeature(feature) && (admin() ||
+          (allowed(feature) && application().get('studentId', '') == studentId));
+        allow create, update: if personalFeature(feature) && admin() &&
+          exists(/databases/$(database)/documents/students/$(studentId)) &&
+          request.resource.data.keys().hasOnly(['text', 'updatedAt']) &&
+          request.resource.data.text is string && request.resource.data.text.size() > 0 &&
+          request.resource.data.text.size() <= 6000 && request.resource.data.updatedAt == request.time;
+        allow delete: if personalFeature(feature) && admin();
+      }
+    }
+
+    match /previewPosts/{id} {
+      allow read: if admin() || allowed('messageboard');
+      allow create: if (admin() || allowed('messageboard')) &&
+        request.resource.data.keys().hasOnly(['text', 'createdAt']) &&
+        request.resource.data.text is string && request.resource.data.text.size() > 0 &&
+        request.resource.data.text.size() <= 400 && request.resource.data.createdAt == request.time;
+      allow delete: if admin();
+    }
+  }
+}

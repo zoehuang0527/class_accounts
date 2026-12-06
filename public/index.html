@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>班級權限中心</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">班</span>班級權限中心</a>
+      <button id="account" class="button secondary" hidden></button>
+    </div>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">班級平台</p>
+        <h1>班級權限中心</h1>
+        <p>查看開放的班級功能，或登入 Google 申請家長與學生權限。</p>
+      </div>
+      <div id="identity" class="identity">訪客</div>
+    </section>
+    <div class="preview-banner">
+      <div><strong>班級帳號與個人紀錄</strong><p>個人紀錄由管理員發布；免登入示範使用虛構資料。</p></div>
+      <button class="button secondary" id="switch-mode">開啟免登入示範</button>
+    </div>
+    <nav id="demo-controls" aria-label="示範身分" hidden>
+      <span>切換示範身分</span>
+      <button data-demo="guest">訪客</button>
+      <button data-demo="parent">家長</button>
+      <button data-demo="student">學生</button>
+      <button data-demo="admin">管理員</button>
+    </nav>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="application" class="panel" hidden></section>
+    <section id="management" class="panel" hidden></section>
+    <section id="features" aria-labelledby="features-heading">
+      <h2 id="features-heading">班級功能</h2>
+      <div class="feature-grid" id="feature-grid"></div>
+    </section>
+    <dialog id="feature-dialog" aria-labelledby="feature-title">
+      <form method="dialog" class="dialog-close"><button aria-label="關閉視窗">✕</button></form>
+      <h2 id="feature-title"></h2>
+      <div id="feature-content"></div>
+    </dialog>
+  </main>
+</body>
+</html>
