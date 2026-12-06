@@ -3,31 +3,32 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172B46">
   <title>班級權限中心</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="class-starlight-v1.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <header>
+  <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">班</span>班級權限中心</a>
       <button id="account" class="button secondary" hidden></button>
     </div>
   </header>
   <main>
-    <section class="hero">
+    <section class="page-heading">
       <div>
-        <p class="eyebrow">班級平台</p>
         <h1>班級權限中心</h1>
         <p>查看開放的班級功能，或登入 Google 申請家長與學生權限。</p>
       </div>
       <div id="identity" class="identity">訪客</div>
     </section>
-    <div class="preview-banner">
+    <div class="preview-banner card">
       <div><strong>班級帳號與個人紀錄</strong><p>個人紀錄由管理員發布；免登入示範使用虛構資料。</p></div>
       <button class="button secondary" id="switch-mode">開啟免登入示範</button>
     </div>
-    <nav id="demo-controls" aria-label="示範身分" hidden>
+    <nav id="demo-controls" class="views" aria-label="示範身分" hidden>
       <span>切換示範身分</span>
       <button data-demo="guest">訪客</button>
       <button data-demo="parent">家長</button>

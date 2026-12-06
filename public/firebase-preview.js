@@ -14,6 +14,37 @@ export async function connect() {
   const document = (collection, id) => store.doc(db, collection, id);
   const permissions = document('settings', 'permissions');
   const list = name => store.collection(db, name);
+
+  function review(uid, fields) {
+    const application = document('applications', uid);
+    return store.runTransaction(db, async transaction => {
+      const current = (await transaction.get(application)).data();
+      const previousId = current.status === 'approved' ? current.studentId : '';
+      const nextId = fields.status === 'approved' ? fields.studentId : '';
+      const quotas = new Map();
+      for (const id of new Set([previousId, nextId].filter(Boolean))) {
+        const ref = document('studentAccounts', id);
+        const snapshot = await transaction.get(ref);
+        quotas.set(id, {ref, data: snapshot.data() || {student: '', parent1: '', parent2: ''}});
+      }
+      if (previousId && previousId !== nextId) {
+        const data = quotas.get(previousId).data;
+        for (const slot of Object.keys(data)) {
+          if (data[slot] === uid) data[slot] = '';
+        }
+      }
+      if (nextId) {
+        const data = quotas.get(nextId).data;
+        const slots = current.role === 'student' ? ['student'] : ['parent1', 'parent2'];
+        const seat = slots.find(slot => data[slot] === uid) || slots.find(slot => data[slot] === '');
+        if (!seat) throw new Error('student-account-limit');
+        data[seat] = uid;
+      }
+      for (const {ref, data} of quotas.values()) transaction.set(ref, data);
+      transaction.update(application, fields);
+    });
+  }
+
   return {
     watchUser: callback => authApi.onAuthStateChanged(auth, callback),
     signIn: () => authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider()),
@@ -25,10 +56,10 @@ export async function connect() {
     watchApplications: (callback, error) => store.onSnapshot(list('applications'),
       snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
     apply: (uid, fields) => store.setDoc(document('applications', uid), {...fields, createdAt: store.serverTimestamp()}),
-    review: (uid, fields) => store.updateDoc(document('applications', uid), fields),
+    review,
     watchRoster: (callback, error) => store.onSnapshot(list('students'),
       snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
-    addStudent: fields => store.setDoc(document('students', 'seat-' + fields.seat), fields),
+    nameStudent: (seat, name) => store.updateDoc(document('students', 'seat-' + seat), {name}),
     readRecord: async (id, feature) =>
       (await store.getDocFromServer(store.doc(db, 'students', id, 'records', feature))).data()?.text || '',
     watchRecord: (id, feature, callback, error) => store.onSnapshot(

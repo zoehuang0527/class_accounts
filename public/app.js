@@ -12,7 +12,9 @@ const personalFeatures = features.filter(([id]) => ['score', 'homework', 'attend
 const personal = id => personalFeatures.some(([key]) => key === id);
 const roleNames = { guest: '訪客', parent: '家長', student: '學生', admin: '管理員' };
 const statusNames = { pending: '待審核', approved: '已核准', rejected: '未通過', revoked: '已撤銷' };
-const demoKey = 'class-accounts-demo-v1';
+const demoKey = 'class-accounts-demo-v2';
+const classSize = 36;
+const seatPattern = '[1-9]|[12][0-9]|3[0-6]';
 const emptyPolicy = () => Object.fromEntries(['guest', 'parent', 'student'].map(role =>
   [role, Object.fromEntries(features.map(([id]) => [id, false]))]));
 const previewPolicy = emptyPolicy();
@@ -24,13 +26,13 @@ previewPolicy.student.messageboard = true;
 const initialDemo = {
   applications: {},
   policy: previewPolicy,
-  roster: {
-    exampleA: {name: '李小明', seat: '1'},
-    exampleB: {name: '陳小華', seat: '2'},
-  },
+  roster: Object.fromEntries(Array.from({length: classSize}, (_, index) => {
+    const seat = String(index + 1);
+    return ['seat-' + seat, {name: ['李小明', '陳小華'][index] || '', seat}];
+  })),
   records: {
-    exampleA: {score: '國語小考：92 分', homework: '數學習作：已繳交', attendance: '本週全勤', award: '閱讀任務：1 點'},
-    exampleB: {score: '國語小考：86 分', homework: '數學習作：尚未繳交', attendance: '週一遲到', award: '小組合作：2 點'},
+    'seat-1': {score: '國語小考：92 分', homework: '數學習作：已繳交', attendance: '本週全勤', award: '閱讀任務：1 點'},
+    'seat-2': {score: '國語小考：86 分', homework: '數學習作：尚未繳交', attendance: '週一遲到', award: '小組合作：2 點'},
   },
   posts: [{text: '這是試用留言。你可以用已核准且開通留言板權限的示範身分發文。'}],
 };
@@ -90,17 +92,18 @@ function perform(button, action) {
   notice('');
   Promise.resolve().then(action).catch(error => {
     console.error(error.code || error.message);
-    notice('這個操作未完成，請重新整理後再試一次。');
+    notice(error.message === 'student-account-limit' ?
+      '這位學生的該身分名額已滿。若要更換帳號，請先撤銷原帳號。' :
+      '這個操作未完成，請重新整理後再試一次。');
   }).finally(() => { button.disabled = false; });
 }
 
 function updateRoleFields() {
   const parent = $('role-choice').value === 'parent';
-  $('child-fields').hidden = !parent;
+  $('child-name-field').hidden = !parent;
   $('child-name').required = parent;
-  $('child-seat').required = parent;
   $('child-name').disabled = !parent;
-  $('child-seat').disabled = !parent;
+  $('seat-label').textContent = parent ? '孩子的座號' : '你的座號';
 }
 
 function renderApplication(state) {
@@ -110,19 +113,21 @@ function renderApplication(state) {
   const application = state.applications[state.user.uid];
   if (application) {
     section.innerHTML = '<h2>申請狀態</h2><p>' + html(application.name) + ' · ' +
-      roleNames[application.role] + ' · <strong>' + statusNames[application.status] + '</strong></p>' +
+      roleNames[application.role] + (application.seat ? ' · 申請座號 ' + html(application.seat) + ' 號' : '') +
+      ' · <strong>' + statusNames[application.status] + '</strong></p>' +
       (application.status === 'pending' ? '<p>管理員核准後，即可使用這個身分已開放的功能。</p>' :
         application.status === 'approved' && !application.studentId ? '<p>管理員確認並綁定學生後，即可查看個人紀錄。</p>' : '');
     return;
   }
   if ($('apply-form')?.dataset.uid === state.user.uid) return;
-  section.innerHTML = '<h2>申請班級權限</h2><p>送出後由管理員確認申請資料。</p>' +
+  section.innerHTML = '<h2>申請班級權限</h2><p>系統會依座號將申請送交管理員核對。核准後才能查看個人紀錄。</p>' +
     '<form id="apply-form" class="fields"><label>姓名<input name="name" required maxlength="60" placeholder="' +
     (demoMode ? '請輸入虛構姓名' : '請輸入姓名') + '"></label>' +
     '<label>身分<select id="role-choice" name="role" required><option value="">請選擇</option><option value="parent">家長</option><option value="student">學生</option></select></label>' +
-    '<div id="child-fields" hidden><label>孩子姓名<input id="child-name" name="childName" maxlength="60"></label>' +
-    '<label>孩子座號<input id="child-seat" name="seat" inputmode="numeric" pattern="[1-9][0-9]{0,2}" maxlength="3"></label></div>' +
-    '<button class="button" type="submit">送出申請</button></form>';
+    '<label id="child-name-field" hidden>孩子姓名<input id="child-name" name="childName" maxlength="60"></label>' +
+    '<label><span id="seat-label">你的座號</span><input name="seat" inputmode="numeric" pattern="' + seatPattern +
+    '" placeholder="1–36" maxlength="2" required></label>' +
+    '<button class="button primary" type="submit">送出申請</button></form>';
   const form = $('apply-form');
   form.dataset.uid = state.user.uid;
   if (demoMode) $('role-choice').value = demoRole;
@@ -135,7 +140,7 @@ function renderApplication(state) {
     const name = data.get('name').trim();
     const childName = (data.get('childName') || '').trim();
     if (!name || (role === 'parent' && !childName)) { notice('請填寫姓名。'); return; }
-    const application = { name, role, childName, seat: data.get('seat') || '', email: state.user.email, status: 'pending' };
+    const application = { name, role, childName, seat: data.get('seat'), email: state.user.email, status: 'pending' };
     perform(event.submitter, async () => {
       if (demoMode) {
         demo.applications[state.user.uid] = application;
@@ -149,20 +154,34 @@ function renderApplication(state) {
   };
 }
 
-function rosterOptions(roster) {
-  return Object.entries(roster).sort(([, a], [, b]) => Number(a.seat) - Number(b.seat)).map(([id, student]) =>
-    '<option value="' + html(id) + '">' + html(student.seat) + ' 號 · ' + html(student.name) + '</option>').join('');
+function rosterOptions(roster, named = true) {
+  return Object.entries(roster).filter(([, student]) => Boolean(student.name) === named)
+    .sort(([, a], [, b]) => Number(a.seat) - Number(b.seat)).map(([id, student]) =>
+      '<option value="' + html(named ? id : student.seat) + '">' + html(student.seat) + ' 號' +
+      (named ? ' · ' + html(student.name) : '') + '</option>').join('');
 }
 
 function reviewMarkup(application, uid, roster) {
-  const child = application.role === 'parent' ? ' · 孩子 ' + html(application.childName) +
-    ' · ' + html(application.seat) + ' 號' : '';
+  const child = application.role === 'parent' ? ' · 孩子 ' + html(application.childName) : '';
+  const claimedName = application.role === 'parent' ? application.childName : application.name;
+  const candidate = roster['seat-' + application.seat];
+  let match = '';
+  if (application.seat) {
+    match = '申請座號 ' + html(application.seat) + ' 號';
+    if (candidate?.name) {
+      match += ' · 名冊 ' + html(candidate.name);
+      if (candidate.name !== claimedName) match += ' · 姓名不同，請核對';
+    } else {
+      match += ' · 請先在名冊登錄這個座號的姓名';
+    }
+  }
   const student = roster[application.studentId];
   const binding = student ? ' · 已綁定 ' + html(student.seat) + ' 號 ' + html(student.name) : '';
   const actions = application.status === 'approved' ? [['approved', '更新綁定'], ['revoked', '撤銷權限']] :
     application.status === 'pending' ? [['approved', '核准'], ['rejected', '不核准']] : [['approved', '核准']];
   return '<li><strong>' + html(application.name) + ' · ' + roleNames[application.role] + '</strong>' +
     '<small>' + html(application.email) + child + ' · ' + statusNames[application.status] + binding + '</small>' +
+    (match ? '<p class="claim-details">' + match + '</p>' : '') +
     '<label class="binding">綁定學生<select data-binding><option value="">請選擇已核對的學生</option>' +
     rosterOptions(roster) + '</select></label>' +
     '<div class="review-actions">' + actions.map(([status, label]) =>
@@ -177,7 +196,7 @@ function renderManagement(state) {
   const reviews = Object.entries(state.applications).sort(([, a], [, b]) =>
     Number(b.status === 'pending') - Number(a.status === 'pending'));
   if (!$('permission-form')) {
-    section.innerHTML = '<h2>申請審核</h2><p>請先新增名冊，再核對申請人與學生的關係。核准時請選擇學生。</p>' +
+    section.innerHTML = '<h2>申請審核</h2><p>系統依座號帶入名冊。請確認申請人和學生的關係後再核准。每位學生限 1 個學生帳號、2 個家長帳號。</p>' +
       '<ul class="review-list" id="reviews"></ul>' +
       '<h2>各身分的觀看權限</h2><p>勾選後儲存。四項個人紀錄只對核准且已綁定的家長與學生開放。</p>' +
       '<form id="permission-form"><div class="table-wrap"><table><thead><tr><th scope="col">功能</th>' +
@@ -186,7 +205,7 @@ function renderManagement(state) {
         ['guest', 'parent', 'student'].map(role => '<td><input type="checkbox" name="' + role + '-' + id +
           '" aria-label="' + roleNames[role] + '可以查看' + label + '"' +
           (role === 'guest' && (personal(id) || id === 'messageboard') ? ' disabled' : '') + '></td>').join('') + '</tr>').join('') +
-      '</tbody></table></div><button class="button" type="submit">儲存權限</button></form>';
+      '</tbody></table></div><button class="button primary" type="submit">儲存權限</button></form>';
     const form = $('permission-form');
     form.onchange = () => { form.dataset.dirty = 'true'; };
     form.onsubmit = event => {
@@ -216,7 +235,10 @@ function renderManagement(state) {
     reviewMarkup(application, uid, state.roster)).join('') : '<li>目前沒有申請。</li>';
   for (const item of reviewList.querySelectorAll('li:has([data-binding])')) {
     const uid = item.querySelector('[data-uid]').dataset.uid;
-    item.querySelector('[data-binding]').value = selections[uid] ?? state.applications[uid].studentId ?? '';
+    const application = state.applications[uid];
+    const candidateId = 'seat-' + application.seat;
+    item.querySelector('[data-binding]').value = selections[uid] || application.studentId ||
+      (state.roster[candidateId]?.name ? candidateId : '');
   }
   $('reviews').onclick = event => {
     const button = event.target.closest('button[data-uid]');
@@ -229,6 +251,11 @@ function renderManagement(state) {
     }
     perform(button, async () => {
       if (demoMode) {
+        const application = demo.applications[uid];
+        const used = Object.entries(demo.applications).filter(([id, entry]) =>
+          id !== uid && entry.role === application.role && entry.status === 'approved' &&
+          entry.studentId === fields.studentId).length;
+        if (fields.studentId && used >= (application.role === 'student' ? 1 : 2)) throw new Error('student-account-limit');
         Object.assign(demo.applications[uid], fields);
         saveDemo();
         render();
@@ -251,16 +278,16 @@ function renderManagement(state) {
 function renderRecords(state) {
   if (!$('record-form')) {
     $('management').insertAdjacentHTML('beforeend',
-      '<h2 class="section-title">學生名冊</h2>' +
+      '<h2 class="section-title">學生名冊</h2><p id="roster-progress"></p>' +
       '<form id="roster-form" class="fields"><label>學生姓名<input name="name" required maxlength="60"></label>' +
-      '<label>座號<input name="seat" required inputmode="numeric" maxlength="3" pattern="[1-9][0-9]{0,2}"></label>' +
-      '<button class="button" type="submit">新增學生</button></form>' +
+      '<label>座號<select name="seat" required></select></label>' +
+      '<button class="button primary" type="submit">登錄姓名</button></form>' +
       '<h2 class="section-title" id="record-heading">發布個人紀錄</h2><p>這裡儲存的紀錄會提供給已核准、已綁定且有該功能權限的帳號。</p>' +
       '<form id="record-form" class="fields"><label>學生<select name="student" id="record-student" required></select></label>' +
       '<label>功能<select name="feature">' + personalFeatures.map(([id, label]) =>
         '<option value="' + id + '">' + label + '</option>').join('') + '</select></label>' +
       '<label class="wide-field">紀錄內容<textarea name="text" rows="5" maxlength="6000" required disabled></textarea></label>' +
-      '<div class="review-actions"><button class="button" name="save" type="submit" disabled>儲存紀錄</button>' +
+      '<div class="review-actions"><button class="button primary" name="save" type="submit" disabled>儲存紀錄</button>' +
       '<button class="button secondary" name="remove" type="button" hidden>撤下紀錄</button></div>' +
       '<div id="record-status" role="status"></div></form>');
     const rosterForm = $('roster-form');
@@ -270,18 +297,15 @@ function renderRecords(state) {
       const name = fields.get('name').trim();
       const seat = fields.get('seat');
       if (!name) { notice('請填寫學生姓名。'); return; }
-      if (Object.values(current().roster).some(student => student.seat === seat)) {
-        notice('名冊已有這個座號。請使用既有學生以保留申請綁定。');
-        return;
-      }
       perform(event.submitter, async () => {
         if (demoMode) {
+          if (demo.roster['seat-' + seat].name) throw new Error('seat-already-named');
           demo.roster['seat-' + seat] = {name, seat};
           saveDemo();
           render();
-        } else await backend.addStudent({name, seat});
+        } else await backend.nameStudent(seat, name);
         rosterForm.reset();
-        notice('已新增學生。');
+        notice('已登錄 ' + seat + ' 號的姓名。');
       });
     };
     const form = $('record-form');
@@ -333,6 +357,13 @@ function renderRecords(state) {
       });
     };
   }
+  const seats = $('roster-form').elements.seat;
+  const previousSeat = seats.value;
+  seats.innerHTML = '<option value="">選擇未登錄的座號</option>' + rosterOptions(state.roster, false);
+  if ([...seats.options].some(option => option.value === previousSeat)) seats.value = previousSeat;
+  const named = Object.values(state.roster).filter(student => student.name).length;
+  $('roster-progress').textContent = '已登錄 ' + named + ' / ' + classSize + ' 位學生的姓名。';
+  $('roster-form').hidden = named === classSize;
   const select = $('record-student');
   const selected = select.value;
   select.innerHTML = '<option value="">請選擇學生</option>' + rosterOptions(state.roster);
@@ -370,7 +401,7 @@ function openFeature(id) {
   } else {
     $('feature-content').innerHTML = '<ul id="post-list" class="posts" aria-live="polite"></ul>' +
       '<form id="post-form" class="post-form"><label>留言<textarea name="text" rows="3" maxlength="400" required></textarea></label>' +
-      '<button class="button" type="submit">發表留言</button><p id="post-status" role="status"></p></form>';
+      '<button class="button primary" type="submit">發表留言</button><p id="post-status" role="status"></p></form>';
     $('post-form').onsubmit = event => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -426,7 +457,7 @@ function render() {
     const restricted = personal(id) || id === 'messageboard';
     const status = allowed ? '已開放' : restricted && !state.user ? '須登入並通過審核' : '未開放';
     const action = state.admin && personal(id) ? '管理' : '查看';
-    return '<article class="feature"><h3>' + label + '</h3><p>' + description +
+    return '<article class="feature card"><h3>' + label + '</h3><p>' + description +
       '</p><span class="feature-tag">' + status + '</span>' +
       (allowed ? '<button class="button secondary" data-feature="' + id + '">' + action + label + '</button>' : '') + '</article>';
   }).join('');

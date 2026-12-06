@@ -1,0 +1,20 @@
+/* 雪夜星光：只調外觀；保留既有狀態、類別與成績色碼。 */
+:root{
+  --snow-bg:#F4F8FC;--snow-ink:#1E304B;--snow-muted:#496179;--snow-night:#172B46;
+  --snow-action:#284D74;--snow-ice:#B8DDEB;--snow-gold:#D8AD52;--snow-line:#D4E1ED;
+  color:var(--snow-ink);background:var(--snow-bg);--muted:var(--snow-muted);
+  --line:var(--snow-line);--border:var(--snow-line);
+  font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+}
+.site-header,.topbar{background:var(--snow-night);color:white;border-bottom:3px solid var(--snow-gold)}
+.site-header :is(.brand,.wordmark),.topbar :is(.brand,.wordmark){color:white}
+.site-header :is(.brand-mark,.brand-icon),.topbar :is(.brand-mark,.brand-icon){background:#3B6285;color:white}
+:is(.panel,.card){border-color:var(--snow-line);border-radius:16px;box-shadow:0 4px 16px #193B6011}
+:is(button,a).primary:not(:disabled){background:var(--snow-action);color:white;border-color:transparent}
+:is(button,a).primary:not(:disabled):hover{background:#1D3B5E}
+:is(.site-header,.topbar) :is(.secondary,.outline,.quiet,.ghost,.sign-out){background:#294A6B;color:white;border-color:#6884A2}
+:is(.site-header,.topbar) :is(.secondary,.outline,.quiet,.ghost,.sign-out):hover{background:#3B6285;color:white}
+:focus-visible{outline:3px solid #9A6C10;outline-offset:2px}
+.site-header :focus-visible,.topbar :focus-visible{outline-color:#F4CD7D}
+:root{--forest:#172B46;--accent:#284D74}
+.views button[aria-pressed="true"]{color:#172B46;background:#E4F2F7}

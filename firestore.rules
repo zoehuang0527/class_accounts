@@ -32,15 +32,67 @@ service cloud.firestore {
       return feature in ['score', 'homework', 'attendance', 'award'];
     }
 
-    function validReview() {
+    function rosterPath(studentId) {
+      return /databases/$(database)/documents/students/$(studentId);
+    }
+
+    function quotaPath(studentId) {
+      return /databases/$(database)/documents/studentAccounts/$(studentId);
+    }
+
+    function reservesAccount(quota, uid, role) {
+      return role == 'student' ? quota.student == uid :
+        role == 'parent' && (quota.parent1 == uid || quota.parent2 == uid);
+    }
+
+    function namedStudent(studentId) {
+      return exists(rosterPath(studentId)) && get(rosterPath(studentId)).data.name.size() > 0;
+    }
+
+    function releasesPreviousAccount(uid, data) {
+      let oldStudent = resource.data.get('studentId', '');
+      return resource.data.status != 'approved' || oldStudent == '' ||
+        (data.status == 'approved' && data.studentId == oldStudent) ||
+        !existsAfter(quotaPath(oldStudent)) ||
+        !reservesAccount(getAfter(quotaPath(oldStudent)).data, uid, resource.data.role);
+    }
+
+    function validReview(uid) {
       let data = request.resource.data;
       let studentId = data.get('studentId', '');
       return data.diff(resource.data).affectedKeys().hasOnly(['status', 'studentId']) &&
         data.status in ['approved', 'rejected', 'revoked'] &&
         (data.status == 'approved'
-          ? studentId is string && studentId.matches('^[A-Za-z0-9_-]{1,80}$') &&
-            exists(/databases/$(database)/documents/students/$(studentId))
-          : studentId == resource.data.get('studentId', ''));
+          ? studentId is string && studentId.matches('^seat-[0-9]{1,3}$') && namedStudent(studentId) &&
+            existsAfter(quotaPath(studentId)) && reservesAccount(getAfter(quotaPath(studentId)).data, uid, data.role)
+          : studentId == resource.data.get('studentId', '')) &&
+        releasesPreviousAccount(uid, data);
+    }
+
+    function validSlotChange(previous, next, studentId, role) {
+      return previous == next ||
+        ((previous == '' || !hasApprovedBinding(previous, studentId, role)) &&
+          (next == '' || hasApprovedBinding(next, studentId, role)));
+    }
+
+    function hasApprovedBinding(uid, studentId, role) {
+      let path = /databases/$(database)/documents/applications/$(uid);
+      let data = getAfter(path).data;
+      return data.status == 'approved' && data.get('studentId', '') == studentId && data.role == role;
+    }
+
+    function validQuota(studentId, previous) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['student', 'parent1', 'parent2']) &&
+        data.student is string && data.parent1 is string && data.parent2 is string &&
+        (data.parent1 == '' || data.parent1 != data.parent2) &&
+        validSlotChange(previous.student, data.student, studentId, 'student') &&
+        validSlotChange(previous.parent1, data.parent1, studentId, 'parent') &&
+        validSlotChange(previous.parent2, data.parent2, studentId, 'parent');
+    }
+
+    function classSeat(seat) {
+      return seat is string && seat.matches('^([1-9]|[12][0-9]|3[0-6])$');
     }
 
     function validApplication() {
@@ -49,9 +101,10 @@ service cloud.firestore {
         data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
         data.email == request.auth.token.email && data.status == 'pending' &&
         data.createdAt == request.time &&
-        ((data.role == 'student' && data.childName == '' && data.seat == '') ||
+        classSeat(data.seat) && exists(rosterPath('seat-' + data.seat)) &&
+        ((data.role == 'student' && data.childName == '') ||
           (data.role == 'parent' && data.childName is string && data.childName.size() > 0 &&
-            data.childName.size() <= 60 && data.seat is string && data.seat.matches('[1-9][0-9]{0,2}')));
+            data.childName.size() <= 60));
     }
 
     function validPermissions(p) {
@@ -68,7 +121,7 @@ service cloud.firestore {
       allow get: if admin() || (googleUser() && uid == request.auth.uid);
       allow list: if admin();
       allow create: if googleUser() && uid == request.auth.uid && validApplication();
-      allow update: if admin() && validReview();
+      allow update: if admin() && validReview(uid);
     }
 
     match /settings/permissions {
@@ -83,23 +136,27 @@ service cloud.firestore {
 
     match /students/{studentId} {
       allow read: if admin();
-      allow create: if admin() &&
-        request.resource.data.keys().hasOnly(['name', 'seat']) &&
+      allow update: if admin() && resource.data.name == '' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']) &&
         request.resource.data.name is string && request.resource.data.name.size() > 0 &&
-        request.resource.data.name.size() <= 60 &&
-        request.resource.data.seat is string && request.resource.data.seat.matches('^[1-9][0-9]{0,2}$') &&
-        studentId == 'seat-' + request.resource.data.seat;
+        request.resource.data.name.size() <= 60;
 
       match /records/{feature} {
         allow get: if personalFeature(feature) && (admin() ||
           (allowed(feature) && application().get('studentId', '') == studentId));
         allow create, update: if personalFeature(feature) && admin() &&
-          exists(/databases/$(database)/documents/students/$(studentId)) &&
+          namedStudent(studentId) &&
           request.resource.data.keys().hasOnly(['text', 'updatedAt']) &&
           request.resource.data.text is string && request.resource.data.text.size() > 0 &&
           request.resource.data.text.size() <= 6000 && request.resource.data.updatedAt == request.time;
         allow delete: if personalFeature(feature) && admin();
       }
+    }
+
+    match /studentAccounts/{studentId} {
+      allow get: if admin();
+      allow create: if admin() && validQuota(studentId, {'student': '', 'parent1': '', 'parent2': ''});
+      allow update: if admin() && validQuota(studentId, resource.data);
     }
 
     match /previewPosts/{id} {
