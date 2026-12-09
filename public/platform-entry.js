@@ -9,6 +9,10 @@ const back = document.createElement('a');
 back.href = '/';
 back.textContent = '回班級權限中心';
 back.className = 'central-platform-back';
+const rosterLink = document.createElement('a');
+rosterLink.href = '/#student-roster';
+rosterLink.textContent = '管理共用學生名冊';
+rosterLink.className = 'central-platform-back';
 
 try {
   const backend = await connect();
@@ -28,6 +32,7 @@ try {
         }
         if (loaded) return;
         document.body.prepend(back);
+        if (account.admin && ['score', 'homework', 'attendance', 'award', 'chart'].includes(platform)) back.after(rosterLink);
         document.body.hidden = false;
         loaded = import(new URL(entry, document.baseURI)).catch(showError);
       };

@@ -30,7 +30,7 @@
       }
     ],
     "predeploy": [
-      "node scripts/build-hosting.mjs"
+      "npm run verify:release"
     ]
   }
 }

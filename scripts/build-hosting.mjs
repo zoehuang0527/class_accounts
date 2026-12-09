@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, r
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { adaptPlatform } from './platform-adapters.mjs';
+import { adaptPlatform, adaptRoleBoard } from './platform-adapters.mjs';
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
@@ -37,7 +37,9 @@ function copyPlatform(name, {repository, revision}, target) {
 
 try {
   cpSync(resolve(project, 'public'), staged, { recursive: true });
-  copyPlatform('role', json('./class-role-lock.json'), resolve(staged, 'roles'));
+  const roles = resolve(staged, 'roles');
+  copyPlatform('role', json('./class-role-lock.json'), roles);
+  adaptRoleBoard(roles);
   for (const [name, folder] of Object.entries(platforms)) {
     const target = resolve(staged, 'platforms', name);
     copyPlatform(name, folder, target);

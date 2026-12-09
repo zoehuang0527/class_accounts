@@ -17,8 +17,22 @@ export async function connect() {
   const actor = () => auth.currentUser.email;
   const stamp = () => store.serverTimestamp();
   const roster = id => document('students', id);
+  const slot = seat => document('rosterSlots', seat);
+  const board = document('classRoleBoards', 'current');
+  const sharedChart = document('classShared', 'chart');
   const record = (id, feature) => store.doc(db, 'students', id, 'records', feature);
   const emptyQuota = {student: '', parent1: '', parent2: ''};
+
+  async function occupant(transaction, seat) {
+    const pointer = (await transaction.get(slot(seat))).data();
+    if (pointer) return pointer.studentId;
+    const legacy = (await transaction.get(roster('seat-' + seat))).data();
+    return legacy?.name ? 'seat-' + seat : '';
+  }
+
+  function changedSlot(studentId, claimAfter = stamp()) {
+    return {studentId, changedAt: stamp(), claimAfter};
+  }
 
   function review(uid, fields) {
     const application = document('applications', uid);
@@ -67,21 +81,59 @@ export async function connect() {
     });
   }
 
-  function nameStudent(id, name, expected) {
+  function nameStudent(seat, name, expectedId, expected) {
     return store.runTransaction(db, async transaction => {
+      const id = await occupant(transaction, seat);
+      if (id !== expectedId) throw new Error('seat-changed');
+      if (!id) {
+        const pointer = (await transaction.get(slot(seat))).data();
+        const previousSeat = pointer ? null : (await transaction.get(roster('seat-' + seat))).data();
+        const ref = roster('student-' + store.doc(list('students')).id);
+        transaction.set(ref, {name, seat, createdAt: stamp()});
+        transaction.set(slot(seat), changedSlot(ref.id, pointer?.claimAfter || previousSeat?.resetAt || store.Timestamp.fromMillis(0)));
+        return;
+      }
       const ref = roster(id);
       const current = (await transaction.get(ref)).data();
-      if (current.name !== expected.name || (current.archiveId || '') !== (expected.archiveId || '')) {
+      if (current.name !== expected.name || current.seat !== seat) {
         throw new Error('seat-changed');
       }
       if (current.name === name) return;
-      if (!current.name) {
-        transaction.update(ref, {name});
-        return;
-      }
       const event = store.doc(list('rosterEvents'));
       transaction.set(event, {studentId: id, before: current.name, after: name, actor: actor(), at: stamp()});
       transaction.update(ref, {name, nameEvent: event.id});
+    });
+  }
+
+  function moveStudent(id, from, to, expectedOther) {
+    return store.runTransaction(db, async transaction => {
+      const [source, other, roles, chart] = await Promise.all([
+        occupant(transaction, from), occupant(transaction, to), transaction.get(board), transaction.get(sharedChart),
+      ]);
+      if (source !== id || other !== expectedOther) throw new Error('seat-changed');
+      const moves = [[id, from, to], ...(other ? [[other, to, from]] : [])];
+      for (const [studentId, before, after] of moves) {
+        const event = store.doc(list('rosterEvents'));
+        transaction.set(event, {kind: 'move', studentId, before, after, actor: actor(), at: stamp()});
+        transaction.update(roster(studentId), {seat: after, moveEvent: event.id});
+      }
+      transaction.set(slot(from), changedSlot(other));
+      transaction.set(slot(to), changedSlot(id));
+      if (roles.exists()) {
+        const bySeat = new Map(moves.map(([studentId, before]) => [before, studentId]));
+        const newSeats = new Map(moves.map(([studentId,, after]) => [studentId, after]));
+        const {assignments, assignees = {}} = roles.data();
+        for (const [role, seat] of Object.entries(assignments)) {
+          const studentId = assignees[role] || bySeat.get(seat);
+          if (newSeats.has(studentId)) {
+            assignees[role] = studentId;
+            assignments[role] = newSeats.get(studentId);
+          }
+        }
+        transaction.update(board, {assignments, assignees});
+      }
+      if (chart.exists()) transaction.update(sharedChart, {seats: chart.data().seats.map(seat =>
+        seat === Number(from) ? Number(to) : seat === Number(to) && other ? Number(from) : seat)});
     });
   }
 
@@ -96,8 +148,7 @@ export async function connect() {
         throw new Error('seat-changed');
       }
       const quota = document('studentAccounts', id);
-      const board = document('classRoleBoards', 'current');
-      const [slots, roleBoard, ...records] = await Promise.all([quota, board, ...features.map(feature => record(id, feature))]
+      const [slots, roleBoard, chart, ...records] = await Promise.all([quota, board, sharedChart, ...features.map(feature => record(id, feature))]
         .map(ref => transaction.get(ref)));
       const bound = new Set(Object.values(slots.data() || {}).filter(Boolean));
       const ids = new Set([...bound, ...related.flatMap(snapshot => snapshot.docs.map(item => item.id))]);
@@ -113,8 +164,10 @@ export async function connect() {
           (data.studentId ? data.studentId === id : data.seat === student.seat);
       });
       const assignmentMap = roleBoard.data()?.assignments || {};
+      const assignees = roleBoard.data()?.assignees || {};
+      const belongedToStudent = ([key, seat]) => assignees[key] ? assignees[key] === id : seat === student.seat;
       const labels = Object.fromEntries(roleBoard.exists() ? listRoles(roleBoard.data()).map(role => [role.id, role.name]) : []);
-      const assignments = Object.fromEntries(Object.entries(assignmentMap).filter(([, seat]) => seat === student.seat)
+      const assignments = Object.fromEntries(Object.entries(assignmentMap).filter(belongedToStudent)
         .map(([key]) => [key, labels[key] || key]));
       const archive = store.doc(list('studentArchives'));
       transaction.set(archive, {
@@ -129,20 +182,52 @@ export async function connect() {
       }
       if (slots.exists()) transaction.set(quota, emptyQuota);
       if (Object.keys(assignments).length) transaction.update(board, {
-        assignments: Object.fromEntries(Object.entries(assignmentMap).filter(([, seat]) => seat !== student.seat)),
+          assignments: Object.fromEntries(Object.entries(assignmentMap).filter(entry => !belongedToStudent(entry))),
+          assignees: Object.fromEntries(Object.entries(assignees).filter(([, studentId]) => studentId !== id)),
       });
       transaction.update(ref, {name: '', archiveId: archive.id, resetAt: stamp()});
+      transaction.set(slot(student.seat), changedSlot(''));
+      if (chart.exists()) transaction.update(sharedChart, {seats: chart.data().seats.map(seat =>
+        seat === Number(student.seat) ? null : seat)});
     });
   }
 
-  function changeRecord(id, feature, expectedArchive, text) {
+  function changeRecord(id, feature, expectedArchive, text, published) {
     return store.runTransaction(db, async transaction => {
       const student = (await transaction.get(roster(id))).data();
       if (!student.name || (student.archiveId || '') !== expectedArchive) throw new Error('seat-changed');
       const ref = record(id, feature);
+      if (published !== undefined) {
+        const current = (await transaction.get(ref)).data();
+        if ((current?.text || '') !== (published?.text || '') ||
+          (current?.updatedAt ? !published?.updatedAt || !current.updatedAt.isEqual(published.updatedAt) : Boolean(published?.updatedAt))) {
+          throw new Error('record-changed');
+        }
+      }
       if (text === undefined) transaction.delete(ref);
       else transaction.set(ref, {text, updatedAt: stamp()});
     });
+  }
+
+  async function readDrafts(feature, students) {
+    const { personalDrafts } = await import('./platform-records.js');
+    return personalDrafts(store, db, auth.currentUser.uid, feature, students);
+  }
+
+  async function previewBatch(feature, students) {
+    const [drafts, published] = await Promise.all([
+      readDrafts(feature, students),
+      Promise.all(students.map(student => store.getDocFromServer(record(student.id, feature)))),
+    ]);
+    return students.map((student, index) => ({student, draft: drafts[student.id],
+      published: published[index].data() || null}));
+  }
+
+  async function publishBatch(feature, rows) {
+    const settled = await Promise.allSettled(rows.map(({student, draft, published}) =>
+      changeRecord(student.id, feature, student.archiveId || '', draft, published)));
+    return settled.map((result, index) => ({id: rows[index].student.id,
+      ...result.status === 'rejected' && {error: result.reason.message}}));
   }
 
   const recent = (name, callback, error) => store.onSnapshot(
@@ -190,15 +275,18 @@ export async function connect() {
     review,
     watchRoster: (callback, error) => store.onSnapshot(list('students'),
       snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
-    nameStudent, archiveStudent,
+    nameStudent, archiveStudent, moveStudent,
+    watchSlots: (callback, error) => store.onSnapshot(list('rosterSlots'),
+      snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
     watchArchives: (callback, error) => store.onSnapshot(store.query(list('studentArchives'), store.orderBy('at', 'desc')),
       snap => callback(snap.docs.map(doc => ({id: doc.id, ...doc.data()}))), error),
     watchReviews: (callback, error) => recent('reviewEvents', callback, error),
     watchRosterEvents: (callback, error) => recent('rosterEvents', callback, error),
     readDraft: async (feature, student) => {
-      const { personalDraft } = await import('./platform-records.js');
-      return personalDraft(store, db, auth.currentUser.uid, feature, student);
+      const drafts = await readDrafts(feature, [student]);
+      return drafts[student.id];
     },
+    previewBatch, publishBatch,
     readRecord: async (id, feature) =>
       (await store.getDocFromServer(store.doc(db, 'students', id, 'records', feature))).data()?.text || '',
     watchRecord: (id, feature, callback, error) => store.onSnapshot(

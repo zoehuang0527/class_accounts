@@ -49,6 +49,21 @@ service cloud.firestore {
       return exists(rosterPath(studentId)) && get(rosterPath(studentId)).data.name.size() > 0;
     }
 
+    function slotPath(seat) {
+      return /databases/$(database)/documents/rosterSlots/$(seat);
+    }
+
+    function slotOccupant(seat) {
+      return exists(slotPath(seat)) ? get(slotPath(seat)).data.studentId :
+        (namedStudent('seat-' + seat) ? 'seat-' + seat : '');
+    }
+
+    function claimCurrent(data) {
+      return data.seat == '' || (exists(slotPath(data.seat))
+        ? data.createdAt > get(slotPath(data.seat)).data.claimAfter
+        : seatCurrent('seat-' + data.seat, data));
+    }
+
     function seatCurrent(studentId, data) {
       let student = get(rosterPath(studentId)).data;
       return !('resetAt' in student) || data.createdAt > student.resetAt;
@@ -56,7 +71,7 @@ service cloud.firestore {
 
     function bindingCurrent(data) {
       let id = data.get('studentId', '');
-      return id == '' || seatCurrent(id, data);
+      return id == '' || (namedStudent(id) && seatCurrent(id, data));
     }
 
     function releasesPreviousAccount(uid, data) {
@@ -73,8 +88,9 @@ service cloud.firestore {
       return data.diff(resource.data).affectedKeys().hasOnly(['status', 'studentId', 'reviewEvent']) &&
         data.status in ['approved', 'rejected', 'revoked'] &&
         (data.status == 'approved'
-          ? studentId is string && studentId.matches('^seat-[0-9]{1,3}$') && namedStudent(studentId) &&
-            seatCurrent(studentId, data) && (data.seat == '' || seatCurrent('seat-' + data.seat, data)) &&
+          ? studentId is string && studentId.matches('^(seat-[0-9]{1,3}|student-[A-Za-z0-9]{20})$') && namedStudent(studentId) &&
+            seatCurrent(studentId, data) &&
+            ((resource.data.status == 'approved' && resource.data.get('studentId', '') == studentId) || claimCurrent(data)) &&
             existsAfter(quotaPath(studentId)) && reservesAccount(getAfter(quotaPath(studentId)).data, uid, data.role)
           : studentId == resource.data.get('studentId', '')) &&
         releasesPreviousAccount(uid, data) && freshReview(data.reviewEvent, uid, data);
@@ -121,7 +137,7 @@ service cloud.firestore {
         data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
         data.email == request.auth.token.email && data.status == 'pending' &&
         data.createdAt == request.time &&
-        classSeat(data.seat) && exists(rosterPath('seat-' + data.seat)) &&
+        classSeat(data.seat) && (exists(slotPath(data.seat)) || exists(rosterPath('seat-' + data.seat))) &&
         ((data.role == 'student' && data.childName == '') ||
           (data.role == 'parent' && data.childName is string && data.childName.size() > 0 &&
             data.childName.size() <= 60));
@@ -190,7 +206,8 @@ service cloud.firestore {
 
     match /students/{studentId} {
       allow read: if admin();
-      allow update: if admin() && (validNameChange(studentId) || validReset(studentId));
+      allow create: if admin() && validNewStudent(studentId);
+      allow update: if admin() && (validNameChange(studentId) || validReset(studentId) || validMove(studentId));
 
       match /records/{feature} {
         allow get: if personalFeature(feature) && (admin() ||
@@ -204,13 +221,58 @@ service cloud.firestore {
       }
     }
 
+    function occupiedAfter(seat, studentId) {
+      return getAfter(slotPath(seat)).data.studentId == studentId &&
+        getAfter(slotPath(seat)).data.changedAt == request.time;
+    }
+
+    function validNewStudent(studentId) {
+      let data = request.resource.data;
+      return studentId.matches('^student-[A-Za-z0-9]{20}$') &&
+        data.keys().hasOnly(['name', 'seat', 'createdAt']) && data.createdAt == request.time &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
+        classSeat(data.seat) && slotOccupant(data.seat) == '' && occupiedAfter(data.seat, studentId);
+    }
+
+    function validMove(studentId) {
+      let data = request.resource.data;
+      let from = resource.data.seat;
+      let other = slotOccupant(data.seat);
+      let event = getAfter(/databases/$(database)/documents/rosterEvents/$(data.moveEvent)).data;
+      return data.diff(resource.data).affectedKeys().hasOnly(['seat', 'moveEvent']) &&
+        resource.data.name != '' && classSeat(data.seat) && data.seat != from &&
+        slotOccupant(from) == studentId && occupiedAfter(data.seat, studentId) &&
+        occupiedAfter(from, other) && event.kind == 'move' && event.studentId == studentId &&
+        event.at == request.time;
+    }
+
+    function validSlot(seat) {
+      let data = request.resource.data;
+      let previous = slotOccupant(seat);
+      let enrollment = previous == '' && data.studentId != '' && !exists(rosterPath(data.studentId));
+      let cutoff = exists(slotPath(seat)) ? get(slotPath(seat)).data.claimAfter :
+        (exists(rosterPath('seat-' + seat)) ? get(rosterPath('seat-' + seat)).data.get('resetAt', timestamp.date(1970, 1, 1)) :
+          timestamp.date(1970, 1, 1));
+      return classSeat(seat) && data.keys().hasOnly(['studentId', 'changedAt', 'claimAfter']) &&
+        data.changedAt == request.time && data.claimAfter == (enrollment ? cutoff : request.time) &&
+        data.studentId is string && data.studentId != previous &&
+        (data.studentId == '' ||
+          (getAfter(rosterPath(data.studentId)).data.seat == seat && getAfter(rosterPath(data.studentId)).data.name != '')) &&
+        (previous == '' || getAfter(rosterPath(previous)).data.seat != seat ||
+          getAfter(rosterPath(previous)).data.name == '');
+    }
+
+    match /rosterSlots/{seat} {
+      allow read: if admin();
+      allow create, update: if admin() && validSlot(seat);
+    }
+
     function validNameChange(studentId) {
       let data = request.resource.data;
-      return data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
-        ((resource.data.name == '' && data.diff(resource.data).affectedKeys().hasOnly(['name'])) ||
-          (data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameEvent']) &&
-            getAfter(/databases/$(database)/documents/rosterEvents/$(data.nameEvent)).data.at == request.time &&
-            getAfter(/databases/$(database)/documents/rosterEvents/$(data.nameEvent)).data.studentId == studentId));
+      return resource.data.name != '' && data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
+        data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameEvent']) &&
+        getAfter(/databases/$(database)/documents/rosterEvents/$(data.nameEvent)).data.at == request.time &&
+        getAfter(/databases/$(database)/documents/rosterEvents/$(data.nameEvent)).data.studentId == studentId;
     }
 
     function recordAbsent(studentId, feature) {
@@ -225,6 +287,7 @@ service cloud.firestore {
         data.diff(resource.data).affectedKeys().hasOnly(['name', 'resetAt', 'archiveId']) &&
         archive.studentId == studentId && archive.seat == resource.data.seat &&
         archive.name == resource.data.name && archive.at == request.time &&
+        occupiedAfter(resource.data.seat, '') &&
         recordAbsent(studentId, 'score') && recordAbsent(studentId, 'homework') &&
         recordAbsent(studentId, 'attendance') && recordAbsent(studentId, 'award') &&
         (!existsAfter(board) || !getAfter(board).data.assignments.values().hasAny([resource.data.seat])) &&
@@ -235,11 +298,17 @@ service cloud.firestore {
     match /rosterEvents/{id} {
       allow read: if admin();
       allow create: if admin() && request.resource.data.keys().hasOnly(
-        ['studentId', 'before', 'after', 'actor', 'at']) &&
+        ['kind', 'studentId', 'before', 'after', 'actor', 'at']) &&
         request.resource.data.actor == request.auth.token.email && request.resource.data.at == request.time &&
-        getAfter(rosterPath(request.resource.data.studentId)).data.nameEvent == id &&
-        getAfter(rosterPath(request.resource.data.studentId)).data.name == request.resource.data.after &&
-        get(rosterPath(request.resource.data.studentId)).data.name == request.resource.data.before;
+        validRosterEvent(id, request.resource.data);
+    }
+
+    function validRosterEvent(id, data) {
+      let after = getAfter(rosterPath(data.studentId)).data;
+      let before = get(rosterPath(data.studentId)).data;
+      return data.get('kind', 'name') == 'move'
+        ? after.moveEvent == id && after.seat == data.after && before.seat == data.before
+        : after.nameEvent == id && after.name == data.after && before.name == data.before;
     }
 
     match /studentArchives/{id} {
@@ -268,8 +337,9 @@ service cloud.firestore {
 
     function validRoleBoard() {
       let data = request.resource.data;
-      return data.keys().hasOnly(['assignments', 'customRoles', 'defaultRoleChanges']) &&
+      return data.keys().hasOnly(['assignments', 'assignees', 'customRoles', 'defaultRoleChanges']) &&
         data.assignments is map && data.customRoles is list &&
+        data.get('assignees', {}) is map &&
         data.get('defaultRoleChanges', {}) is map && data.get('defaultRoleChanges', {}).size() <= 40;
     }
 
@@ -292,10 +362,47 @@ service cloud.firestore {
     }
 
     match /{teacherCollection}/{id} {
-      allow read, write: if teacherCollection in [
+      function gradeCollection() {
+        return teacherCollection in [
         'scoreContactProgress', 'scoreManualItems', 'scoreArchives',
         'homeworkContactProgress', 'homeworkManualItems', 'homeworkArchives'
-      ] && admin();
+        ];
+      }
+
+      function sameLegacy(next, previous) {
+        return next.get('scores', {}) == previous.get('scores', {}) &&
+          next.get('statuses', {}) == previous.get('statuses', {});
+      }
+
+      function sameCells(next, previous) {
+        return sameLegacy(next, previous) &&
+          next.get('studentScores', {}) == previous.get('studentScores', {}) &&
+          next.get('studentStatuses', {}) == previous.get('studentStatuses', {});
+      }
+
+      function restored() {
+        let archive = teacherCollection == 'scoreManualItems' ? 'scoreArchives' : 'homeworkArchives';
+        let key = id.replace('^restored_', '');
+        let path = /databases/$(database)/documents/$(archive)/$(key);
+        return teacherCollection in ['scoreManualItems', 'homeworkManualItems'] &&
+          id.matches('^restored_contact_.+$') && exists(path) && sameCells(request.resource.data, get(path).data);
+      }
+
+      function validPlatformArchive() {
+        let data = request.resource.data;
+        let prefix = teacherCollection == 'scoreArchives' ? 'score' : 'homework';
+        let source = data.source == 'contact' ? prefix + 'ContactProgress' : prefix + 'ManualItems';
+        let path = /databases/$(database)/documents/$(source)/$(data.id);
+        return data.keys().hasAll(['studentScores', 'studentStatuses']) &&
+          data.source in ['contact', 'manual'] && sameCells(data, exists(path) ? get(path).data : {});
+      }
+
+      allow read, delete: if gradeCollection() && admin();
+      allow create: if gradeCollection() && admin() &&
+        (teacherCollection in ['scoreArchives', 'homeworkArchives'] ? validPlatformArchive() :
+          sameLegacy(request.resource.data, {}) || restored());
+      allow update: if gradeCollection() && admin() &&
+        !(teacherCollection in ['scoreArchives', 'homeworkArchives']) && sameLegacy(request.resource.data, resource.data);
     }
 
     match /users/{uid}/students/{seat} {

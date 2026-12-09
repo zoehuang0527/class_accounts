@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { adaptAttendance, adaptAward, adaptGrades, adaptRoles, adaptChart } from './student-platform-adapters.mjs';
 
 function edit(root, file, transform) {
   const path = resolve(root, file);
@@ -64,7 +65,16 @@ export function adaptPlatform(root, platform) {
         columns: COLUMNS, seats: chart.seats.map(id => chart.students[id]?.number ?? null)
       });`));
   }
+  const editors = {edit, replace};
+  if (platform === 'score' || platform === 'homework') adaptGrades(root, platform, editors);
+  if (platform === 'attendance') adaptAttendance(root, editors);
+  if (platform === 'award') adaptAward(root, editors);
+  if (platform === 'chart') adaptChart(root, editors);
   for (const file of readdirSync(root, {recursive: true}).filter(file => /\.m?js$/.test(file))) {
     edit(root, file, source => source.replaceAll(/firebasejs\/\d+\.\d+\.\d+/g, 'firebasejs/12.6.0'));
   }
+}
+
+export function adaptRoleBoard(root) {
+  adaptRoles(root, {edit, replace});
 }

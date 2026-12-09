@@ -1,0 +1,15 @@
+{
+  "name": "class-accounts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/student-links.test.mjs tests/hosting.test.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-class-accounts 'node --test tests/firestore.test.mjs'",
+    "verify:release": "npm test && npm run test:rules",
+    "deploy:class": "firebase deploy --only firestore:rules,firestore:indexes,hosting --project class-accounts-zoe-20261206 && node scripts/check-platforms.mjs"
+  },
+  "devDependencies": {
+    "firebase": "12.0.0",
+    "firebase-tools": "15.37.0"
+  }
+}

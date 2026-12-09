@@ -1,4 +1,5 @@
 import { platformPath } from './platforms.js';
+import { mountBatchPublisher } from './batch-publish.js';
 
 const features = [
   ['contact', '聯絡簿', '查看班級通知與聯絡事項。', '週五請帶閱讀紀錄本。'],
@@ -61,8 +62,12 @@ let editingApplication;
 let policyReady = false;
 let requestedPlatform = new URLSearchParams(location.search).get('platform');
 let routeNotice = false;
+let openRoster = location.hash === '#student-roster';
 const eventTime = value => typeof value?.toMillis === 'function' ? value.toMillis() : Number(value || 0);
 const dateLabel = value => value ? new Date(eventTime(value)).toLocaleString('zh-TW', {timeZone: 'Asia/Taipei'}) : '';
+const seatNumbers = Array.from({length: classSize}, (_, index) => String(index + 1));
+const studentAt = (roster, seat) => Object.entries(roster).find(([, student]) => student.name && student.seat === seat) || ['', undefined];
+const seatCutoff = (state, seat) => eventTime(state.slots?.[seat]?.claimAfter || state.roster['seat-' + seat]?.resetAt);
 
 function saveDemo() {
   try { localStorage.setItem(demoKey, JSON.stringify(demo)); }
@@ -72,7 +77,7 @@ function saveDemo() {
 function current() {
   if (demoMode) {
     return { ready: true, admin: demoRole === 'admin', policy: demo.policy, applications: demo.applications, roster: demo.roster,
-      archives: demo.archives || [], reviews: demo.reviews || [], rosterEvents: demo.rosterEvents || [],
+      archives: demo.archives || [], reviews: demo.reviews || [], rosterEvents: demo.rosterEvents || [], slots: demo.slots || {},
       user: ['parent', 'student'].includes(demoRole) ? { uid: demoRole, email: 'demo@example.invalid' } : null };
   }
   return live;
@@ -178,9 +183,9 @@ function rosterOptions(roster) {
 function reviewMarkup(application, uid, roster, occupancy) {
   const child = application.role === 'parent' ? ' · 孩子 ' + html(application.childName) : '';
   const claimedName = application.role === 'parent' ? application.childName : application.name;
-  const candidate = roster['seat-' + application.seat];
+  const [candidateId, candidate] = studentAt(roster, application.seat);
   const student = roster[application.studentId];
-  const resetTime = Math.max(eventTime(candidate?.resetAt), eventTime(student?.resetAt));
+  const resetTime = Math.max(seatCutoff(current(), application.seat), eventTime(student?.resetAt));
   const stale = application.status !== 'approved' && resetTime > 0 && eventTime(application.createdAt) <= resetTime;
   let match = '';
   if (application.seat) {
@@ -193,7 +198,7 @@ function reviewMarkup(application, uid, roster, occupancy) {
     }
   }
   const binding = student && application.status === 'approved' ? ' · 已綁定 ' + html(student.seat) + ' 號 ' + html(student.name) : '';
-  const seats = occupancy[application.studentId || 'seat-' + application.seat] || {student: 0, parent: 0};
+  const seats = occupancy[application.studentId || candidateId] || {student: 0, parent: 0};
   const closed = application.status === 'archived' || stale;
   const actions = application.status === 'approved' ? [['approved', '更新綁定'], ['revoked', '撤銷權限']] :
     application.status === 'pending' ? [['approved', '核准'], ['rejected', '不核准']] : [['approved', '核准']];
@@ -272,7 +277,7 @@ function renderManagement(state) {
   for (const item of reviewList.querySelectorAll('li:has([data-binding])')) {
     const uid = item.querySelector('[data-uid]').dataset.uid;
     const application = state.applications[uid];
-    const candidateId = 'seat-' + application.seat;
+    const [candidateId] = studentAt(state.roster, application.seat);
     item.querySelector('[data-binding]').value = selections[uid] || application.studentId ||
       (state.roster[candidateId]?.name ? candidateId : '');
   }
@@ -312,17 +317,23 @@ function renderManagement(state) {
   }
   renderRecords(state);
   renderHistory(state);
+  if (openRoster) {
+    openRoster = false;
+    $('student-roster').scrollIntoView();
+  }
 }
 
 function renderRecords(state) {
   if (!$('record-form')) {
     $('management').insertAdjacentHTML('beforeend',
-      '<h2 class="section-title">學生名冊</h2><p id="roster-progress"></p>' +
+      '<h2 class="section-title" id="student-roster">學生名冊</h2><p id="roster-progress"></p>' +
       '<p>同一位學生的姓名可直接更正。換人或換班時，請先封存原學生，再為該座號登錄新姓名。</p>' +
       '<form id="roster-form" class="fields"><label>座號<select name="seat" required></select></label>' +
       '<label>學生姓名<input name="name" required maxlength="60"></label>' +
       '<div class="review-actions"><button class="button primary" type="submit">儲存姓名</button>' +
       '<button class="button secondary" id="archive-student" type="button" hidden>封存學生並清空座號</button></div></form>' +
+      '<form id="move-form" class="fields" hidden><label>移到座號<select name="target" required></select></label>' +
+      '<button class="button secondary" type="submit">更換座號</button></form>' +
       '<h2 class="section-title" id="record-heading">發布個人紀錄</h2><p>這裡儲存的紀錄會提供給已核准、已綁定且有該功能權限的帳號。</p>' +
       '<form id="record-form" class="fields"><label>學生<select name="student" id="record-student" required></select></label>' +
       '<label>功能<select name="feature">' + personalFeatures.map(([id, label]) =>
@@ -341,24 +352,23 @@ function renderRecords(state) {
       event.preventDefault();
       const fields = new FormData(rosterForm);
       const name = fields.get('name').trim();
-      const id = fields.get('seat');
-      const expected = current().roster[id];
-      if (!name || !expected) { notice('請選擇座號並填寫學生姓名。'); return; }
+      const seat = fields.get('seat');
+      const [id, expected] = studentAt(current().roster, seat);
+      if (!name || !seat) { notice('請選擇座號並填寫學生姓名。'); return; }
       perform(event.submitter, async () => {
         if (demoMode) {
-          if (expected.name && expected.name !== name) {
+          if (expected && expected.name !== name) {
             (demo.rosterEvents ??= []).unshift({studentId: id, before: expected.name, after: name, actor: '示範管理員', at: Date.now()});
           }
-          demo.roster[id] = {...expected, name};
+          demo.roster[id || 'student-' + crypto.randomUUID()] = {...expected, name, seat};
           saveDemo();
           render();
-        } else await backend.nameStudent(id, name, expected);
-        notice('已儲存 ' + expected.seat + ' 號的姓名。');
+        } else await backend.nameStudent(seat, name, id, expected);
+        notice('已儲存 ' + seat + ' 號的姓名。');
       });
     };
     $('archive-student').onclick = event => {
-      const id = rosterForm.elements.seat.value;
-      const expected = current().roster[id];
+      const [id, expected] = studentAt(current().roster, rosterForm.elements.seat.value);
       if (!expected?.name || !window.confirm('封存 ' + expected.seat + ' 號 ' + expected.name +
         '？個人紀錄、目前綁定和職務會移出現行班級，座號將清空。')) return;
       perform(event.currentTarget, async () => {
@@ -376,10 +386,34 @@ function renderRecords(state) {
           }
           delete demo.records[id];
           demo.roster[id] = {...expected, name: '', archiveId, resetAt: archives[0].at};
+          (demo.slots ??= {})[expected.seat] = {claimAfter: archives[0].at};
           saveDemo();
           render();
         } else await backend.archiveStudent(id, expected, personalFeatures.map(([key]) => key));
         notice('已封存學生並清空 ' + expected.seat + ' 號。');
+      });
+    };
+    $('move-form').onsubmit = event => {
+      event.preventDefault();
+      const state = current();
+      const from = rosterForm.elements.seat.value;
+      const to = event.currentTarget.elements.target.value;
+      const [id, source] = studentAt(state.roster, from);
+      const [other, destination] = studentAt(state.roster, to);
+      if (!id || !to || from === to) return;
+      if (!window.confirm(destination ? '交換 ' + source.name + ' 與 ' + destination.name + ' 的座號？' :
+        '將 ' + source.name + ' 移到 ' + to + ' 號？')) return;
+      perform(event.submitter, async () => {
+        if (demoMode) {
+          demo.roster[id].seat = to;
+          if (other) demo.roster[other].seat = from;
+          const slots = demo.slots ??= {};
+          slots[from] = slots[to] = {claimAfter: Date.now()};
+          (demo.rosterEvents ??= []).unshift({kind: 'move', studentId: id, before: from, after: to, actor: '示範管理員', at: Date.now()});
+          saveDemo();
+          render();
+        } else await backend.moveStudent(id, from, to, other);
+        notice('已更換座號。學生帳號及資料沿用。');
       });
     };
     const form = $('record-form');
@@ -402,10 +436,7 @@ function renderRecords(state) {
         status.textContent = value ? '已發布' : '尚未發布';
         text.disabled = save.disabled = false;
         remove.hidden = !value;
-        draft.hidden = demoMode || Boolean(form.dataset.archive);
-        if (!demoMode && form.dataset.archive) {
-          status.textContent += '。此座號曾封存，請核對新生的資料後再發布。';
-        }
+        draft.hidden = demoMode;
       } catch (error) {
         if (request === recordLoad && form.isConnected) status.textContent = '無法載入，請重新選擇學生。';
       }
@@ -414,9 +445,9 @@ function renderRecords(state) {
     draft.onclick = () => {
       const request = recordLoad;
       const source = current().roster[student.value];
-      if (!source || source.archiveId) return;
+      if (!source) return;
       perform(draft, async () => {
-        const value = await backend.readDraft(feature.value, source);
+        const value = await backend.readDraft(feature.value, {...source, id: student.value});
         if (request !== recordLoad || !form.isConnected) return;
         if (!value) { status.textContent = '平台沒有可帶入的個人資料。'; return; }
         if (text.value && !window.confirm('以平台草稿取代目前編輯欄內容？已發布紀錄會保留到你按下儲存。')) return;
@@ -449,22 +480,48 @@ function renderRecords(state) {
         notice('已撤下個人紀錄。');
       });
     };
+    mountBatchPublisher($('management'), personalFeatures, async feature => {
+      const students = Object.entries(current().roster).filter(([, student]) => student.name)
+        .map(([id, student]) => ({...student, id})).sort((a, b) => Number(a.seat) - Number(b.seat));
+      if (!demoMode) return backend.previewBatch(feature, students);
+      return students.map(student => {
+        const text = demo.records[student.id]?.[feature];
+        return {student, draft: text ? text + '\n示範更新' : '',
+          published: text ? {text, updatedAt: demo.publishedAt?.[student.id]?.[feature]} : null};
+      });
+    }, async (feature, rows) => {
+      if (!demoMode) return backend.publishBatch(feature, rows);
+      const results = rows.map(({student, draft, published}) => {
+        if (!demo.roster[student.id]?.name || (demo.records[student.id]?.[feature] || '') !== (published?.text || '')) {
+          return {id: student.id, error: 'record-changed'};
+        }
+        (demo.records[student.id] ??= {})[feature] = draft;
+        ((demo.publishedAt ??= {})[student.id] ??= {})[feature] = Date.now();
+        return {id: student.id};
+      });
+      saveDemo();
+      return results;
+    }, dateLabel);
   }
   const rosterForm = $('roster-form');
   const seats = rosterForm.elements.seat;
   const previousSeat = seats.value;
-  seats.innerHTML = '<option value="">選擇座號</option>' + Object.entries(state.roster)
-    .sort(([, a], [, b]) => Number(a.seat) - Number(b.seat))
-    .map(([id, student]) => '<option value="' + html(id) + '">' + html(student.seat) + ' 號 · ' +
-      html(student.name || '尚未登錄') + '</option>').join('');
-  if (state.roster[previousSeat]) seats.value = previousSeat;
-  const student = state.roster[seats.value];
-  const revision = JSON.stringify([seats.value, student?.archiveId, student?.name]);
+  const seatOptions = skip => seatNumbers.filter(seat => seat !== skip).map(seat =>
+    '<option value="' + seat + '">' + seat + ' 號 · ' + html(studentAt(state.roster, seat)[1]?.name || '空位') + '</option>').join('');
+  seats.innerHTML = '<option value="">選擇座號</option>' + seatOptions('');
+  if (seatNumbers.includes(previousSeat)) seats.value = previousSeat;
+  const [id, student] = studentAt(state.roster, seats.value);
+  const revision = JSON.stringify([seats.value, id, student?.name]);
   if (rosterForm.dataset.seatRevision !== revision) {
     rosterForm.dataset.seatRevision = revision;
     rosterForm.elements.name.value = student?.name || '';
   }
   $('archive-student').hidden = !student?.name;
+  const move = $('move-form');
+  move.hidden = !student;
+  const target = move.elements.target.value;
+  move.elements.target.innerHTML = '<option value="">選擇新座號</option>' + seatOptions(seats.value);
+  if (target !== seats.value) move.elements.target.value = target;
   const named = Object.values(state.roster).filter(student => student.name).length;
   $('roster-progress').textContent = '已登錄 ' + named + ' / ' + classSize + ' 位學生的姓名。';
   const select = $('record-student');
@@ -509,9 +566,11 @@ function renderHistory(state) {
   renderList('history', history, entry => {
     let message = entry.kind === 'archive' ? '封存 ' + entry.seat + ' 號 ' + entry.name :
       entry.kind === 'review' ? entry.name + ' · ' + statusNames[entry.before] + ' → ' + statusNames[entry.after] :
-        entry.studentId.replace('seat-', '') + ' 號 · ' + entry.before + ' → ' + entry.after;
+        (entry.kind === 'move' ? entry.before + ' 號 → ' + entry.after + ' 號' :
+          entry.before + ' → ' + entry.after);
     if (entry.kind === 'review' && entry.previousStudent !== entry.studentId && entry.studentId) {
-      message += ' · 綁定 ' + entry.studentId.replace('seat-', '') + ' 號';
+      const student = state.roster[entry.studentId];
+      if (student?.name) message += ' · 綁定 ' + student.name;
     }
     return '<li>' + html(message) + '<small>' + html(dateLabel(entry.at)) + ' · ' + html(entry.actor) + '</small></li>';
   }, '沒有操作紀錄。');
@@ -733,6 +792,7 @@ try {
         const stops = [
           backend.watchApplications(onApplications, reportReadError),
           backend.watchRoster(receive('roster'), reportReadError),
+          backend.watchSlots(receive('slots'), reportReadError),
           backend.watchArchives(receive('archives'), reportReadError),
           backend.watchReviews(receive('reviews'), reportReadError),
           backend.watchRosterEvents(receive('rosterEvents'), reportReadError),
