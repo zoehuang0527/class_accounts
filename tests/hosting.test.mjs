@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { platformPath, portalPath } from '../public/platforms.js';
 
-test('the locked build keeps eight routes and the original role deployment entry', () => {
+test('the locked build keeps eight routes and the original role deployment entry', async () => {
   execFileSync(process.execPath, ['scripts/build-hosting.mjs'], {stdio: 'inherit'});
   const platforms = Object.keys(JSON.parse(readFileSync('scripts/platforms.json', 'utf8')));
   assert.equal(platforms.length, 7);
@@ -21,6 +22,19 @@ test('the locked build keeps eight routes and the original role deployment entry
   }
   const score = readFileSync('.firebase/class-accounts-hosting/platforms/score/firebase.js', 'utf8');
   assert.ok(score.includes('stableGradeChanges'));
+  const active = new Set(['2', '5', '8']);
+  for (const platform of ['score', 'homework']) {
+    const root = '.firebase/class-accounts-hosting/platforms/' + platform;
+    const data = await import(pathToFileURL(resolve(root, 'data.js')));
+    const missing = platform === 'score' ? data.submittedChanges : data.missingSubmissions;
+    assert.deepEqual(missing({'2':'late', '5':'missing'}, active), {'5':'submitted', '8':'submitted'});
+    assert.deepEqual(missing({}, new Set()), {});
+    const app = readFileSync(root + '/app.js', 'utf8');
+    assert.ok(app.includes('state.activeSeats.size'));
+    assert.ok(app.includes('historyStudent.replaceChildren'));
+    assert.ok(readFileSync(root + '/firebase.js', 'utf8')
+      .includes('currentRoster).statuses, Object.keys(currentRoster)'));
+  }
   assert.ok(readFileSync('.firebase/class-accounts-hosting/roles/firebase.js', 'utf8').includes('assignees'));
   const output = '.firebase/class-accounts-hosting';
   for (const file of readdirSync(output, {recursive:true}).filter(file => /\.m?js$/.test(file))) {

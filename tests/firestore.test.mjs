@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bySeat, projectGrades } from '../public/student-links.js';
 import { initializeApp, deleteApp } from 'firebase/app';
 import {
-  collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore,
+  collection, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore,
   serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
@@ -85,6 +86,7 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await denied(setDoc(doc(admin, 'scoreManualItems', 'stale-client'), {scores:{'1':9000}}));
     await setDoc(doc(admin, 'scoreManualItems', 'teacher'), {studentScores:{'seat-1':9000,'seat-2':8000}});
     await denied(updateDoc(doc(admin, 'scoreManualItems', 'teacher'), {scores:{'1':9900}}));
+    await setDoc(doc(admin, 'entries', 'exam'), {category:'exam', eventDate:'2026-12-09'});
     await setDoc(doc(admin, 'scoreContactProgress', 'exam'), {studentScores:{'seat-1':9000}});
     await setDoc(doc(admin, 'scoreArchives', 'contact_exam'), {
       id:'exam', source:'contact', studentScores:{'seat-1':9000}, studentStatuses:{},
@@ -109,6 +111,12 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     }
     await swap.commit();
     assert.equal((await getDocFromServer(profile(admin, 'seat-1'))).data().seat, '2');
+    async function projectedScores() {
+      const scores = (await getDocFromServer(doc(admin, 'scoreManualItems', 'teacher'))).data();
+      const roster = (await getDocsFromServer(collection(admin, 'students'))).docs;
+      return projectGrades(scores, bySeat(roster.map(item => ({id:item.id, ...item.data()})))).scores;
+    }
+    assert.deepEqual(await projectedScores(), {'1':8000, '2':9000});
     assert.equal((await getDocFromServer(score(parent, 'seat-1'))).data().text, 'Original score');
     await denied(review(admin, 'pending', 'seat-1', 'approved'));
 
@@ -137,6 +145,7 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await denied(updateDoc(profile(admin, 'seat-1'), {name:'Someone else'}));
     await review(admin, 'replacement', replacementId, 'approved');
     assert.equal((await getDocFromServer(score(newStudent, replacementId))).exists(), false);
+    assert.deepEqual(await projectedScores(), {'1':8000});
     await setDoc(score(admin, replacementId), {text:'Replacement score', updatedAt:serverTimestamp()});
     assert.equal((await getDocFromServer(score(newStudent, replacementId))).data().text, 'Replacement score');
     await denied(getDocFromServer(score(parent, replacementId)));
@@ -148,6 +157,34 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     first.set(profile(admin, firstId), {name:'First occupant', seat:'3', createdAt:serverTimestamp()});
     first.set(slot(admin, '3'), {studentId:firstId, changedAt:serverTimestamp(), claimAfter:Timestamp.fromMillis(0)});
     await first.commit();
+    const source = doc(admin, 'entries', 'cleanup');
+    const progress = doc(admin, 'scoreContactProgress', source.id);
+    const scoreArchive = doc(admin, 'scoreArchives', 'contact_' + source.id);
+    const homework = doc(admin, 'homeworkContactProgress', source.id);
+    const homeworkArchive = doc(admin, 'homeworkArchives', 'contact_' + source.id);
+    const homeworkData = {studentScores:{}, studentStatuses:{'seat-2':'late'}};
+    const scoreData = {studentScores:{'seat-2':7200}, studentStatuses:{}};
+    await setDoc(source, {category:'homework', eventDate:'2026-12-09'});
+    await setDoc(homework, homeworkData);
+    await setDoc(homeworkArchive, {id:source.id, source:'contact', ...homeworkData});
+    await updateDoc(source, {category:'exam'});
+    await setDoc(progress, scoreData);
+    await setDoc(scoreArchive, {id:source.id, source:'contact', ...scoreData});
+    await denied(deleteDoc(source));
+    await denied(deleteDoc(progress));
+    const partial = writeBatch(admin);
+    partial.delete(source);
+    partial.delete(progress);
+    await denied(partial.commit());
+
+    const related = [progress, scoreArchive, homework, homeworkArchive];
+    for (const ref of [source, ...related]) assert.ok((await getDocFromServer(ref)).exists());
+    const cleanup = writeBatch(admin);
+    for (const ref of [source, ...related]) cleanup.delete(ref);
+    await cleanup.commit();
+    for (const ref of [source, ...related]) assert.equal((await getDocFromServer(ref)).exists(), false);
+    await denied(setDoc(progress, scoreData));
+    assert.equal((await getDocFromServer(doc(admin, 'scoreManualItems', 'teacher'))).exists(), true);
   } finally {
     await Promise.all(apps.map(deleteApp));
   }

@@ -1,7 +1,7 @@
 {
-  "contact": {"repository":"https://github.com/zoehuang0527/class_contact.git","revision":"6eefab926d4fd71227f2f5b28fef1d4dc0afccc3","project":"class-contact-zoe-20261206","site":"class-contact-zoe-20261206"},
-  "score": {"repository":"https://github.com/zoehuang0527/class_score.git","revision":"377992a6c14180740dae8426d8bf567389c79b16","project":"class-contact-zoe-20261206","site":"class-score-zoe-20261206"},
-  "homework": {"repository":"https://github.com/zoehuang0527/class_homework.git","revision":"7ffef5957af8c5d07b495a444500ee76cd6b42f2","project":"class-contact-zoe-20261206","site":"class-homework-zoe-20261206"},
+  "contact": {"repository":"https://github.com/zoehuang0527/class_contact.git","revision":"77183c2d6903bb290b27c4918b6dac7f8d6a4928","project":"class-contact-zoe-20261206","site":"class-contact-zoe-20261206"},
+  "score": {"repository":"https://github.com/zoehuang0527/class_score.git","revision":"d16eaeac960c3747a9d8eaa92bfd1ced55f73c14","project":"class-contact-zoe-20261206","site":"class-score-zoe-20261206"},
+  "homework": {"repository":"https://github.com/zoehuang0527/class_homework.git","revision":"243f7ce16deaf4eb22b4d85afb70c06d0a856eb5","project":"class-contact-zoe-20261206","site":"class-homework-zoe-20261206"},
   "attendance": {"repository":"https://github.com/zoehuang0527/class_attendance.git","revision":"ce4c6b13e9f6972e52d444d0197d8db71fa76b82","project":"class-attendance-zoe-20261205","site":"class-attendance-zoe-20261205"},
   "award": {"repository":"https://github.com/zoehuang0527/class_award.git","revision":"5b176d92b304029dbde8b1eb5339998649679660","project":"class-915","site":"class-915"},
   "chart": {"repository":"https://github.com/zoehuang0527/class_chart.git","revision":"c34322f848cc344576ec5664c0e5a015c370431d","project":"class-915","site":"class-915-seating"},

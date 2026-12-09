@@ -1,7 +1,12 @@
 const linksImport = "import { bySeat, projectGrades, stableGradeChanges, archiveFields } from '/student-links.js';\n";
 
 export function adaptGrades(root, platform, {edit, replace}) {
-  edit(root, 'data.js', source => replace(source, 'length: 30', 'length: 36'));
+  edit(root, 'data.js', source => {
+    source = replace(source, 'length: 30', 'length: 36');
+    const helper = platform === 'score' ? 'submittedChanges(saved' : 'missingSubmissions(statusByStudent';
+    return replace(source, helper + ' = {}) {\n  return Object.fromEntries(students.filter(',
+      helper + ' = {}, seats = students) {\n  return Object.fromEntries([...seats].filter(');
+  });
   edit(root, 'firebase.js', source => {
     source = linksImport + source;
     source = replace(source, "entries: collection(db, 'entries'),", "entries: collection(db, 'entries'),\n    roster: collection(db, 'students'),");
@@ -26,13 +31,25 @@ export function adaptGrades(root, platform, {edit, replace}) {
       source = replace(source, 'submitAll: (item) => runTransaction(db, async (transaction) => {',
         'submitAll: (item) => {\n      const currentRoster = roster;\n      return runTransaction(db, async transaction => {');
       source = replace(source, "const statuses = submittedChanges(saved.data()?.statuses);",
-        "const statuses = submittedChanges(projectGrades(saved.data() || {}, currentRoster).statuses);");
+        "const statuses = submittedChanges(projectGrades(saved.data() || {}, currentRoster).statuses, Object.keys(currentRoster));");
       source = replace(source, 'if (Object.keys(statuses).length) transaction.set(target, { statuses }, { merge: true });',
         "const values = await stableGradeChanges(transaction, doc, db, currentRoster, {statuses});\n      if (Object.keys(values).length) transaction.set(target, values, {merge: true});");
       source = replace(source, '    }),\n    archive:', '      });\n    },\n    archive:');
     } else {
       source = replace(source, 'update: (item, statuses) => setDoc(doc(sources[item.source], item.id), { statuses }, { merge: true }),',
         'update: (item, statuses) => saveCells(item, {statuses}),');
+      source = replace(source, /    submitMissing: \(item\) => runTransaction[\s\S]*?(?=    archive:)/, `    submitMissing: (item) => {
+      const currentRoster = roster;
+      return runTransaction(db, async transaction => {
+        const target = doc(sources[item.source], item.id);
+        const saved = (await transaction.get(target)).data() || {};
+        const statuses = missingSubmissions(projectGrades(saved, currentRoster).statuses, Object.keys(currentRoster));
+        const values = await stableGradeChanges(transaction, doc, db, currentRoster, {statuses});
+        if (Object.keys(values).length) transaction.set(target, values, {merge: true});
+        return Object.keys(statuses).length;
+      });
+    },
+`);
     }
     source = replace(source, '  return {\n    signIn:', `  function saveCells(item, changes) {
     const currentRoster = roster;
@@ -46,19 +63,42 @@ export function adaptGrades(root, platform, {edit, replace}) {
     signIn:`);
     return source;
   });
+  if (platform === 'homework') {
+    edit(root, 'index.html', source => replace(source, '<span>共 30 位</span>', '<span id="roster-count">共 36 位</span>'));
+  }
   edit(root, 'app.js', source => {
     source = replace(source, 'loading: true };', 'loading: true, activeSeats: new Set(students) };');
-    source = replace(source, 'store = connect(config, emulate, {', 'store = connect(config, emulate, {\n      roster: seats => { state.activeSeats = new Set(seats); },');
+    source = replace(source, 'store = connect(config, emulate, {', `store = connect(config, emulate, {
+      roster(seats) {
+        const previous = historyStudent.value;
+        state.activeSeats = new Set(students.filter(seat => seats.includes(seat)));
+        historyStudent.replaceChildren(...[...state.activeSeats].map(seat => new Option(seat + ' 號', seat)));
+        if (state.activeSeats.has(previous)) historyStudent.value = previous;
+        historyStudent.disabled = state.activeSeats.size === 0;
+        const rosterCount = document.querySelector('#roster-count');
+        if (rosterCount) rosterCount.textContent = '共 ' + state.activeSeats.size + ' 位';
+      },`);
+    source = replace(source, 'const student = historyStudent.value;', `const student = historyStudent.value;
+  if (!student) {
+    document.querySelector('#history-summary').textContent = '有效名冊目前沒有學生。';
+    document.querySelector('#${platform === 'score' ? 'history-groups' : 'history-list'}').replaceChildren();
+    const totals = document.querySelector('#history-totals');
+    if (totals) totals.hidden = true;
+    return;
+  }`);
+    source = replace(source, 'counts[value] / students.length', 'counts[value] / Math.max(1, state.activeSeats.size)');
+    source = replace(source, /students\.length(?=(?: - counts\.absent)?} 人)/g, 'state.activeSeats.size');
     if (platform === 'score') {
+      source = replace(source, 'for (const student of students) counts', 'for (const student of state.activeSeats) counts');
+      source = replace(source, 'submittedChanges(item.statuses)', 'submittedChanges(item.statuses, state.activeSeats)');
       source = replace(source, "score.disabled = state.busy || isArchive || status === 'absent';",
-        "score.disabled = !state.activeSeats.has(student) || state.busy || isArchive || status === 'absent';");
-      source = source.replace('correction.disabled = state.busy || isArchive;',
-        'correction.disabled = !state.activeSeats.has(student) || state.busy || isArchive;');
+        "score.parentElement.hidden = !state.activeSeats.has(student);\n    score.disabled = score.parentElement.hidden || state.busy || isArchive || status === 'absent';");
+      source = replace(source, 'correction.disabled = state.busy || isArchive;',
+        'correction.disabled = score.parentElement.hidden || state.busy || isArchive;');
     } else {
+      source = replace(source, 'students.forEach((student) => { counts', 'state.activeSeats.forEach((student) => { counts');
       source = replace(source, 'select.disabled = state.busy || isArchive;',
-        'select.disabled = !state.activeSeats.has(student) || state.busy || isArchive;');
-      source = source.replace('將 30 位學生的狀態設為已交', '將名冊上的學生標記為已交')
-        .replace('已將 30 位學生標記為已交。', '已將名冊上的學生標記為已交。');
+        'select.parentElement.hidden = !state.activeSeats.has(student);\n    select.disabled = select.parentElement.hidden || state.busy || isArchive;');
     }
     return source;
   });

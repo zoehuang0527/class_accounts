@@ -356,9 +356,27 @@ service cloud.firestore {
 
     // The teacher tools retain their data models. Student and parent views use
     // the per-student documents, never the whole-class score or submission maps.
+    function contactEntryPath(id) {
+      return /databases/$(database)/documents/entries/$(id);
+    }
+
+    function entryIsBeingDeleted(id) {
+      let path = contactEntryPath(id);
+      return exists(path) && !existsAfter(path);
+    }
+
+    function noLinkedRecordsAfter(id) {
+      let key = 'contact_' + id;
+      return !existsAfter(/databases/$(database)/documents/scoreContactProgress/$(id)) &&
+        !existsAfter(/databases/$(database)/documents/homeworkContactProgress/$(id)) &&
+        !existsAfter(/databases/$(database)/documents/scoreArchives/$(key)) &&
+        !existsAfter(/databases/$(database)/documents/homeworkArchives/$(key));
+    }
+
     match /entries/{id} {
       allow read: if sharedFeature('contact');
-      allow write: if admin();
+      allow create, update: if admin();
+      allow delete: if admin() && noLinkedRecordsAfter(id);
     }
 
     match /{teacherCollection}/{id} {
@@ -367,6 +385,31 @@ service cloud.firestore {
         'scoreContactProgress', 'scoreManualItems', 'scoreArchives',
         'homeworkContactProgress', 'homeworkManualItems', 'homeworkArchives'
         ];
+      }
+
+      function contactProgress() {
+        return teacherCollection in ['scoreContactProgress', 'homeworkContactProgress'];
+      }
+
+      function archiveCollection() {
+        return teacherCollection in ['scoreArchives', 'homeworkArchives'];
+      }
+
+      function prefix() {
+        return teacherCollection in ['scoreContactProgress', 'scoreArchives'] ? 'score' : 'homework';
+      }
+
+      function linkedEntry(entryId) {
+        let path = contactEntryPath(entryId);
+        let category = getAfter(path).data.category;
+        return getAfter(path).data.eventDate is string &&
+          (prefix() == 'score' ? category == 'exam' : category in ['homework', 'materials']);
+      }
+
+      function linkedProgressWritable() {
+        let archive = prefix() + 'Archives';
+        let key = 'contact_' + id;
+        return linkedEntry(id) && !existsAfter(/databases/$(database)/documents/$(archive)/$(key));
       }
 
       function sameLegacy(next, previous) {
@@ -390,19 +433,35 @@ service cloud.firestore {
 
       function validPlatformArchive() {
         let data = request.resource.data;
-        let prefix = teacherCollection == 'scoreArchives' ? 'score' : 'homework';
-        let source = data.source == 'contact' ? prefix + 'ContactProgress' : prefix + 'ManualItems';
+        let source = data.source == 'contact' ? prefix() + 'ContactProgress' : prefix() + 'ManualItems';
         let path = /databases/$(database)/documents/$(source)/$(data.id);
         return data.keys().hasAll(['studentScores', 'studentStatuses']) &&
-          data.source in ['contact', 'manual'] && sameCells(data, exists(path) ? get(path).data : {});
+          data.source in ['contact', 'manual'] && id == data.source + '_' + data.id &&
+          (data.source == 'contact' ? linkedEntry(data.id) : exists(path)) &&
+          sameCells(data, exists(path) ? get(path).data : {});
       }
 
-      allow read, delete: if gradeCollection() && admin();
+      function canRemoveArchive() {
+        let data = resource.data;
+        let manual = prefix() + 'ManualItems';
+        let restoredId = 'restored_contact_' + data.id;
+        let restoredPath = /databases/$(database)/documents/$(manual)/$(restoredId);
+        return data.source == 'manual'
+          ? existsAfter(/databases/$(database)/documents/$(manual)/$(data.id))
+          : data.source == 'contact' &&
+            (entryIsBeingDeleted(data.id) ||
+              (existsAfter(restoredPath) && sameCells(data, getAfter(restoredPath).data)) ||
+              linkedEntry(data.id));
+      }
+
+      allow read: if gradeCollection() && admin();
+      allow delete: if gradeCollection() && admin() &&
+        (contactProgress() ? entryIsBeingDeleted(id) : !archiveCollection() || canRemoveArchive());
       allow create: if gradeCollection() && admin() &&
-        (teacherCollection in ['scoreArchives', 'homeworkArchives'] ? validPlatformArchive() :
-          sameLegacy(request.resource.data, {}) || restored());
-      allow update: if gradeCollection() && admin() &&
-        !(teacherCollection in ['scoreArchives', 'homeworkArchives']) && sameLegacy(request.resource.data, resource.data);
+        (archiveCollection() ? validPlatformArchive() :
+          (!contactProgress() || linkedProgressWritable()) && (sameLegacy(request.resource.data, {}) || restored()));
+      allow update: if gradeCollection() && admin() && !archiveCollection() &&
+        (!contactProgress() || linkedProgressWritable()) && sameLegacy(request.resource.data, resource.data);
     }
 
     match /users/{uid}/students/{seat} {
