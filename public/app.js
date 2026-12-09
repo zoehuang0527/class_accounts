@@ -380,6 +380,10 @@ function openFeature(id) {
   if (!access(id)) return;
   $('feature-content').classList.remove('record-content');
   const state = current();
+  if (id === 'role' && !demoMode) {
+    window.location.assign('./roles/');
+    return;
+  }
   if (state.admin && personal(id)) {
     $('record-form').elements.feature.value = id;
     $('record-form').elements.feature.onchange();

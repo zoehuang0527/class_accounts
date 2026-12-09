@@ -159,6 +159,25 @@ service cloud.firestore {
       allow update: if admin() && validQuota(studentId, resource.data);
     }
 
+    function roleBoardVisible() {
+      let policyPath = /databases/$(database)/documents/settings/permissions;
+      return admin() ||
+        (request.auth == null && exists(policyPath) && get(policyPath).data.guest.role == true) ||
+        allowed('role');
+    }
+
+    function validRoleBoard() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['assignments', 'customRoles', 'defaultRoleChanges']) &&
+        data.assignments is map && data.customRoles is list &&
+        data.get('defaultRoleChanges', {}) is map && data.get('defaultRoleChanges', {}).size() <= 40;
+    }
+
+    match /classRoleBoards/current {
+      allow get: if roleBoardVisible();
+      allow create, update: if admin() && validRoleBoard();
+    }
+
     match /previewPosts/{id} {
       allow read: if admin() || allowed('messageboard');
       allow create: if (admin() || allowed('messageboard')) &&
