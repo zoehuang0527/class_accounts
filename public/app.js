@@ -1,3 +1,5 @@
+import { platformPath } from './platforms.js';
+
 const features = [
   ['contact', '聯絡簿', '查看班級通知與聯絡事項。', '週五請帶閱讀紀錄本。'],
   ['score', '成績查詢', '查閱個人評量結果。', '國語小考：已完成。'],
@@ -11,7 +13,7 @@ const features = [
 const personalFeatures = features.filter(([id]) => ['score', 'homework', 'attendance', 'award'].includes(id));
 const personal = id => personalFeatures.some(([key]) => key === id);
 const roleNames = { guest: '訪客', parent: '家長', student: '學生', admin: '管理員' };
-const statusNames = { pending: '待審核', approved: '已核准', rejected: '未通過', revoked: '已撤銷' };
+const statusNames = { pending: '待審核', approved: '已核准', rejected: '未通過', revoked: '已撤銷', archived: '已封存' };
 const demoKey = 'class-accounts-demo-v2';
 const classSize = 36;
 const seatPattern = '[1-9]|[12][0-9]|3[0-6]';
@@ -55,6 +57,12 @@ let activeFeature;
 let activeStudent;
 let featureSubscription;
 let recordLoad = 0;
+let editingApplication;
+let policyReady = false;
+let requestedPlatform = new URLSearchParams(location.search).get('platform');
+let routeNotice = false;
+const eventTime = value => typeof value?.toMillis === 'function' ? value.toMillis() : Number(value || 0);
+const dateLabel = value => value ? new Date(eventTime(value)).toLocaleString('zh-TW', {timeZone: 'Asia/Taipei'}) : '';
 
 function saveDemo() {
   try { localStorage.setItem(demoKey, JSON.stringify(demo)); }
@@ -64,6 +72,7 @@ function saveDemo() {
 function current() {
   if (demoMode) {
     return { ready: true, admin: demoRole === 'admin', policy: demo.policy, applications: demo.applications, roster: demo.roster,
+      archives: demo.archives || [], reviews: demo.reviews || [], rosterEvents: demo.rosterEvents || [],
       user: ['parent', 'student'].includes(demoRole) ? { uid: demoRole, email: 'demo@example.invalid' } : null };
   }
   return live;
@@ -92,9 +101,11 @@ function perform(button, action) {
   notice('');
   Promise.resolve().then(action).catch(error => {
     console.error(error.code || error.message);
-    notice(error.message === 'student-account-limit' ?
-      '這位學生的該身分名額已滿。若要更換帳號，請先撤銷原帳號。' :
-      '這個操作未完成，請重新整理後再試一次。');
+    const messages = {
+      'student-account-limit': '這位學生的該身分名額已滿。若要更換帳號，請先撤銷原帳號。',
+      'seat-changed': '座號資料已更新，請重新選取學生後再操作。',
+    };
+    notice(messages[error.message] || '這個操作未完成，請重新整理後再試一次。');
   }).finally(() => { button.disabled = false; });
 }
 
@@ -111,12 +122,14 @@ function renderApplication(state) {
   section.hidden = !state.user || state.admin || !state.ready;
   if (section.hidden) { section.replaceChildren(); return; }
   const application = state.applications[state.user.uid];
-  if (application) {
+  if (application && editingApplication !== state.user.uid) {
     section.innerHTML = '<h2>申請狀態</h2><p>' + html(application.name) + ' · ' +
       roleNames[application.role] + (application.seat ? ' · 申請座號 ' + html(application.seat) + ' 號' : '') +
       ' · <strong>' + statusNames[application.status] + '</strong></p>' +
       (application.status === 'pending' ? '<p>管理員核准後，即可使用這個身分已開放的功能。</p>' :
-        application.status === 'approved' && !application.studentId ? '<p>管理員確認並綁定學生後，即可查看個人紀錄。</p>' : '');
+        application.status === 'approved' && !application.studentId ? '<p>管理員確認並綁定學生後，即可查看個人紀錄。</p>' : '') +
+      (application.status !== 'approved' ? '<button class="button secondary" id="resubmit">重新填寫申請</button>' : '');
+    if ($('resubmit')) $('resubmit').onclick = () => { editingApplication = state.user.uid; render(); };
     return;
   }
   if ($('apply-form')?.dataset.uid === state.user.uid) return;
@@ -143,28 +156,32 @@ function renderApplication(state) {
     const application = { name, role, childName, seat: data.get('seat'), email: state.user.email, status: 'pending' };
     perform(event.submitter, async () => {
       if (demoMode) {
+        application.createdAt = Date.now();
         demo.applications[state.user.uid] = application;
         saveDemo();
-        render();
       } else {
-        await backend.apply(state.user.uid, application);
+        await backend.apply(state.user.uid, application, editingApplication === state.user.uid);
       }
+      editingApplication = undefined;
+      render();
       notice('已送出申請，等待管理員審核。');
     });
   };
 }
 
-function rosterOptions(roster, named = true) {
-  return Object.entries(roster).filter(([, student]) => Boolean(student.name) === named)
+function rosterOptions(roster) {
+  return Object.entries(roster).filter(([, student]) => student.name)
     .sort(([, a], [, b]) => Number(a.seat) - Number(b.seat)).map(([id, student]) =>
-      '<option value="' + html(named ? id : student.seat) + '">' + html(student.seat) + ' 號' +
-      (named ? ' · ' + html(student.name) : '') + '</option>').join('');
+      '<option value="' + html(id) + '">' + html(student.seat) + ' 號 · ' + html(student.name) + '</option>').join('');
 }
 
-function reviewMarkup(application, uid, roster) {
+function reviewMarkup(application, uid, roster, occupancy) {
   const child = application.role === 'parent' ? ' · 孩子 ' + html(application.childName) : '';
   const claimedName = application.role === 'parent' ? application.childName : application.name;
   const candidate = roster['seat-' + application.seat];
+  const student = roster[application.studentId];
+  const resetTime = Math.max(eventTime(candidate?.resetAt), eventTime(student?.resetAt));
+  const stale = application.status !== 'approved' && resetTime > 0 && eventTime(application.createdAt) <= resetTime;
   let match = '';
   if (application.seat) {
     match = '申請座號 ' + html(application.seat) + ' 號';
@@ -175,29 +192,32 @@ function reviewMarkup(application, uid, roster) {
       match += ' · 請先在名冊登錄這個座號的姓名';
     }
   }
-  const student = roster[application.studentId];
-  const binding = student ? ' · 已綁定 ' + html(student.seat) + ' 號 ' + html(student.name) : '';
+  const binding = student && application.status === 'approved' ? ' · 已綁定 ' + html(student.seat) + ' 號 ' + html(student.name) : '';
+  const seats = occupancy[application.studentId || 'seat-' + application.seat] || {student: 0, parent: 0};
+  const closed = application.status === 'archived' || stale;
   const actions = application.status === 'approved' ? [['approved', '更新綁定'], ['revoked', '撤銷權限']] :
     application.status === 'pending' ? [['approved', '核准'], ['rejected', '不核准']] : [['approved', '核准']];
   return '<li><strong>' + html(application.name) + ' · ' + roleNames[application.role] + '</strong>' +
     '<small>' + html(application.email) + child + ' · ' + statusNames[application.status] + binding + '</small>' +
-    (match ? '<p class="claim-details">' + match + '</p>' : '') +
-    '<label class="binding">綁定學生<select data-binding><option value="">請選擇已核對的學生</option>' +
+    (closed ? '<p class="claim-details">此申請所屬的學生已封存，請由申請人重新送出。</p>' :
+      (match ? '<p class="claim-details">' + match + ' · 學生 ' + seats.student + '/1、家長 ' + seats.parent + '/2</p>' : '')) +
+    (closed ? '' : '<label class="binding">綁定學生<select data-binding><option value="">請選擇已核對的學生</option>' +
     rosterOptions(roster) + '</select></label>' +
     '<div class="review-actions">' + actions.map(([status, label]) =>
       '<button class="button secondary" data-uid="' + html(uid) + '" data-status="' + status + '">' + label + '</button>').join('') +
-    '</div></li>';
+    '</div>') + '</li>';
 }
 
 function renderManagement(state) {
   const section = $('management');
   section.hidden = !state.admin || !state.ready;
   if (section.hidden) { section.replaceChildren(); return; }
-  const reviews = Object.entries(state.applications).sort(([, a], [, b]) =>
-    Number(b.status === 'pending') - Number(a.status === 'pending'));
   if (!$('permission-form')) {
     section.innerHTML = '<h2>申請審核</h2><p>系統依座號帶入名冊。請確認申請人和學生的關係後再核准。每位學生限 1 個學生帳號、2 個家長帳號。</p>' +
-      '<ul class="review-list" id="reviews"></ul>' +
+      '<div class="fields review-filters"><label>搜尋申請<input id="review-search" type="search" placeholder="姓名、座號或 Google 帳號"></label>' +
+      '<label>審核狀態<select id="review-status"><option value="">所有狀態</option>' +
+      Object.entries(statusNames).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join('') +
+      '</select></label></div><p id="review-count" role="status"></p><ul class="review-list" id="reviews"></ul>' +
       '<h2>各身分的觀看權限</h2><p>勾選後儲存。四項個人紀錄只對核准且已綁定的家長與學生開放。</p>' +
       '<form id="permission-form"><div class="table-wrap"><table><thead><tr><th scope="col">功能</th>' +
       ['guest', 'parent', 'student'].map(role => '<th scope="col">' + roleNames[role] + '</th>').join('') +
@@ -227,12 +247,28 @@ function renderManagement(state) {
         notice('已儲存觀看權限。');
       });
     };
+    $('review-search').oninput = $('review-status').onchange = render;
   }
+  const query = $('review-search').value.trim().normalize('NFKC').toLowerCase().replace(/\s*號$/, '');
+  const statusFilter = $('review-status').value;
+  const occupancy = {};
+  for (const application of Object.values(state.applications)) {
+    if (application.status === 'approved' && application.studentId) {
+      (occupancy[application.studentId] ??= {student: 0, parent: 0})[application.role]++;
+    }
+  }
+  const reviews = Object.entries(state.applications).filter(([, application]) => {
+    const {name, email, childName, seat, status, studentId} = application;
+    return (!statusFilter || status === statusFilter) && (!query ||
+      [name, email, childName, state.roster[studentId]?.name].some(value => value?.normalize('NFKC').toLowerCase().includes(query)) ||
+      [seat, state.roster[studentId]?.seat].includes(query));
+  }).sort(([, a], [, b]) => Number(b.status === 'pending') - Number(a.status === 'pending'));
+  $('review-count').textContent = '顯示 ' + reviews.length + ' 筆申請';
   const reviewList = $('reviews');
   const selections = Object.fromEntries([...reviewList.querySelectorAll('li:has([data-binding])')].map(item =>
     [item.querySelector('[data-uid]').dataset.uid, item.querySelector('[data-binding]').value]));
   reviewList.innerHTML = reviews.length ? reviews.map(([uid, application]) =>
-    reviewMarkup(application, uid, state.roster)).join('') : '<li>目前沒有申請。</li>';
+    reviewMarkup(application, uid, state.roster, occupancy)).join('') : '<li>沒有符合的申請。</li>';
   for (const item of reviewList.querySelectorAll('li:has([data-binding])')) {
     const uid = item.querySelector('[data-uid]').dataset.uid;
     const application = state.applications[uid];
@@ -256,6 +292,8 @@ function renderManagement(state) {
           id !== uid && entry.role === application.role && entry.status === 'approved' &&
           entry.studentId === fields.studentId).length;
         if (fields.studentId && used >= (application.role === 'student' ? 1 : 2)) throw new Error('student-account-limit');
+        (demo.reviews ??= []).unshift({name: application.name, before: application.status, after: status,
+          previousStudent: application.studentId, studentId: fields.studentId || application.studentId, at: Date.now(), actor: '示範管理員'});
         Object.assign(demo.applications[uid], fields);
         saveDemo();
         render();
@@ -273,50 +311,88 @@ function renderManagement(state) {
     }
   }
   renderRecords(state);
+  renderHistory(state);
 }
 
 function renderRecords(state) {
   if (!$('record-form')) {
     $('management').insertAdjacentHTML('beforeend',
       '<h2 class="section-title">學生名冊</h2><p id="roster-progress"></p>' +
-      '<form id="roster-form" class="fields"><label>學生姓名<input name="name" required maxlength="60"></label>' +
-      '<label>座號<select name="seat" required></select></label>' +
-      '<button class="button primary" type="submit">登錄姓名</button></form>' +
+      '<p>同一位學生的姓名可直接更正。換人或換班時，請先封存原學生，再為該座號登錄新姓名。</p>' +
+      '<form id="roster-form" class="fields"><label>座號<select name="seat" required></select></label>' +
+      '<label>學生姓名<input name="name" required maxlength="60"></label>' +
+      '<div class="review-actions"><button class="button primary" type="submit">儲存姓名</button>' +
+      '<button class="button secondary" id="archive-student" type="button" hidden>封存學生並清空座號</button></div></form>' +
       '<h2 class="section-title" id="record-heading">發布個人紀錄</h2><p>這裡儲存的紀錄會提供給已核准、已綁定且有該功能權限的帳號。</p>' +
       '<form id="record-form" class="fields"><label>學生<select name="student" id="record-student" required></select></label>' +
       '<label>功能<select name="feature">' + personalFeatures.map(([id, label]) =>
         '<option value="' + id + '">' + label + '</option>').join('') + '</select></label>' +
       '<label class="wide-field">紀錄內容<textarea name="text" rows="5" maxlength="6000" required disabled></textarea></label>' +
       '<div class="review-actions"><button class="button primary" name="save" type="submit" disabled>儲存紀錄</button>' +
+      '<button class="button secondary" name="draft" type="button" hidden>從平台帶入草稿</button>' +
       '<button class="button secondary" name="remove" type="button" hidden>撤下紀錄</button></div>' +
       '<div id="record-status" role="status"></div></form>');
     const rosterForm = $('roster-form');
+    rosterForm.elements.seat.onchange = () => {
+      delete rosterForm.dataset.seatRevision;
+      renderRecords(current());
+    };
     rosterForm.onsubmit = event => {
       event.preventDefault();
       const fields = new FormData(rosterForm);
       const name = fields.get('name').trim();
-      const seat = fields.get('seat');
-      if (!name) { notice('請填寫學生姓名。'); return; }
+      const id = fields.get('seat');
+      const expected = current().roster[id];
+      if (!name || !expected) { notice('請選擇座號並填寫學生姓名。'); return; }
       perform(event.submitter, async () => {
         if (demoMode) {
-          if (demo.roster['seat-' + seat].name) throw new Error('seat-already-named');
-          demo.roster['seat-' + seat] = {name, seat};
+          if (expected.name && expected.name !== name) {
+            (demo.rosterEvents ??= []).unshift({studentId: id, before: expected.name, after: name, actor: '示範管理員', at: Date.now()});
+          }
+          demo.roster[id] = {...expected, name};
           saveDemo();
           render();
-        } else await backend.nameStudent(seat, name);
-        rosterForm.reset();
-        notice('已登錄 ' + seat + ' 號的姓名。');
+        } else await backend.nameStudent(id, name, expected);
+        notice('已儲存 ' + expected.seat + ' 號的姓名。');
+      });
+    };
+    $('archive-student').onclick = event => {
+      const id = rosterForm.elements.seat.value;
+      const expected = current().roster[id];
+      if (!expected?.name || !window.confirm('封存 ' + expected.seat + ' 號 ' + expected.name +
+        '？個人紀錄、目前綁定和職務會移出現行班級，座號將清空。')) return;
+      perform(event.currentTarget, async () => {
+        if (demoMode) {
+          const archiveId = crypto.randomUUID();
+          const archives = demo.archives ??= [];
+          const applications = Object.fromEntries(Object.entries(demo.applications)
+            .filter(([, entry]) => (!expected.resetAt || eventTime(entry.createdAt) > eventTime(expected.resetAt)) &&
+              (entry.studentId ? entry.studentId === id : entry.seat === expected.seat)));
+          archives.unshift({id: archiveId, studentId: id, seat: expected.seat, name: expected.name,
+            records: Object.fromEntries(Object.entries(demo.records[id] || {}).map(([feature, text]) => [feature, {text}])),
+            applications: structuredClone(applications), assignments: {}, actor: '示範管理員', at: Date.now()});
+          for (const entry of Object.values(applications)) {
+            if (entry.status === 'approved') Object.assign(entry, {status: 'archived', archiveId});
+          }
+          delete demo.records[id];
+          demo.roster[id] = {...expected, name: '', archiveId, resetAt: archives[0].at};
+          saveDemo();
+          render();
+        } else await backend.archiveStudent(id, expected, personalFeatures.map(([key]) => key));
+        notice('已封存學生並清空 ' + expected.seat + ' 號。');
       });
     };
     const form = $('record-form');
-    const {student, feature, text, save, remove} = form.elements;
+    const {student, feature, text, save, remove, draft} = form.elements;
     const status = $('record-status');
     async function loadRecord() {
       const request = ++recordLoad;
       const id = student.value;
+      form.dataset.archive = current().roster[id]?.archiveId || '';
       text.value = '';
       text.disabled = save.disabled = true;
       remove.hidden = true;
+      draft.hidden = true;
       status.textContent = id ? '載入紀錄中…' : '';
       if (!id) return;
       try {
@@ -326,11 +402,28 @@ function renderRecords(state) {
         status.textContent = value ? '已發布' : '尚未發布';
         text.disabled = save.disabled = false;
         remove.hidden = !value;
+        draft.hidden = demoMode || Boolean(form.dataset.archive);
+        if (!demoMode && form.dataset.archive) {
+          status.textContent += '。此座號曾封存，請核對新生的資料後再發布。';
+        }
       } catch (error) {
         if (request === recordLoad && form.isConnected) status.textContent = '無法載入，請重新選擇學生。';
       }
     }
     student.onchange = feature.onchange = loadRecord;
+    draft.onclick = () => {
+      const request = recordLoad;
+      const source = current().roster[student.value];
+      if (!source || source.archiveId) return;
+      perform(draft, async () => {
+        const value = await backend.readDraft(feature.value, source);
+        if (request !== recordLoad || !form.isConnected) return;
+        if (!value) { status.textContent = '平台沒有可帶入的個人資料。'; return; }
+        if (text.value && !window.confirm('以平台草稿取代目前編輯欄內容？已發布紀錄會保留到你按下儲存。')) return;
+        text.value = value;
+        status.textContent = '已帶入草稿。請核對後儲存發布。';
+      });
+    };
     form.onsubmit = event => {
       event.preventDefault();
       const [id, key, value] = [student.value, feature.value, text.value.trim()];
@@ -339,7 +432,7 @@ function renderRecords(state) {
         if (demoMode) {
           (demo.records[id] ??= {})[key] = value;
           saveDemo();
-        } else await backend.saveRecord(id, key, value);
+        } else await backend.changeRecord(id, key, form.dataset.archive, value);
         if (student.value === id && feature.value === key) await loadRecord();
         notice('已發布個人紀錄。');
       });
@@ -351,23 +444,77 @@ function renderRecords(state) {
         if (demoMode) {
           delete demo.records[id]?.[key];
           saveDemo();
-        } else await backend.removeRecord(id, key);
+        } else await backend.changeRecord(id, key, form.dataset.archive);
         if (student.value === id && feature.value === key) await loadRecord();
         notice('已撤下個人紀錄。');
       });
     };
   }
-  const seats = $('roster-form').elements.seat;
+  const rosterForm = $('roster-form');
+  const seats = rosterForm.elements.seat;
   const previousSeat = seats.value;
-  seats.innerHTML = '<option value="">選擇未登錄的座號</option>' + rosterOptions(state.roster, false);
-  if ([...seats.options].some(option => option.value === previousSeat)) seats.value = previousSeat;
+  seats.innerHTML = '<option value="">選擇座號</option>' + Object.entries(state.roster)
+    .sort(([, a], [, b]) => Number(a.seat) - Number(b.seat))
+    .map(([id, student]) => '<option value="' + html(id) + '">' + html(student.seat) + ' 號 · ' +
+      html(student.name || '尚未登錄') + '</option>').join('');
+  if (state.roster[previousSeat]) seats.value = previousSeat;
+  const student = state.roster[seats.value];
+  const revision = JSON.stringify([seats.value, student?.archiveId, student?.name]);
+  if (rosterForm.dataset.seatRevision !== revision) {
+    rosterForm.dataset.seatRevision = revision;
+    rosterForm.elements.name.value = student?.name || '';
+  }
+  $('archive-student').hidden = !student?.name;
   const named = Object.values(state.roster).filter(student => student.name).length;
   $('roster-progress').textContent = '已登錄 ' + named + ' / ' + classSize + ' 位學生的姓名。';
-  $('roster-form').hidden = named === classSize;
   const select = $('record-student');
   const selected = select.value;
   select.innerHTML = '<option value="">請選擇學生</option>' + rosterOptions(state.roster);
-  select.value = selected;
+  select.value = state.roster[selected]?.name ? selected : '';
+  if (selected && (!select.value || ($('record-form').dataset.archive || '') !== (state.roster[selected]?.archiveId || ''))) {
+    select.onchange();
+  }
+}
+
+function renderList(id, items, rows, empty) {
+  const list = $(id);
+  const open = new Set([...list.querySelectorAll('details[open]')].map(item => item.dataset.id));
+  list.innerHTML = items.length ? items.map(item => rows(item, open)).join('') : '<li>' + empty + '</li>';
+}
+
+function renderHistory(state) {
+  if (!$('archives')) {
+    $('management').insertAdjacentHTML('beforeend',
+      '<h2 class="section-title">學生封存</h2><ul id="archives" class="review-list"></ul>' +
+      '<h2 class="section-title">近期操作紀錄</h2><ul id="history" class="review-list"></ul>');
+  }
+  renderList('archives', state.archives || [], (entry, open) => {
+    const accounts = Object.values(entry.applications).map(app => '<li>' + html(app.name) + ' · ' +
+      roleNames[app.role] + ' · ' + html(app.email) + ' · ' + statusNames[app.status] + '</li>').join('');
+    const records = personalFeatures.map(([id, label]) => entry.records[id] ?
+      '<h3>' + label + '</h3><p class="record-content">' + html(entry.records[id].text) + '</p>' : '').join('');
+    const roles = Object.values(entry.assignments);
+    return '<li><details data-id="' + html(entry.id) + '"' + (open.has(entry.id) ? ' open' : '') + '><summary>' +
+      html(entry.seat) + ' 號 · ' + html(entry.name) + ' · ' + html(dateLabel(entry.at)) + '</summary>' +
+      '<p>封存人員 ' + html(entry.actor) + '</p>' + (records || '<p>無個人紀錄</p>') +
+      '<h3>相關申請帳號</h3>' + (accounts ? '<ul>' + accounts + '</ul>' : '<p>無</p>') +
+      '<h3>原職務</h3><p>' + (roles.length ? html(roles.join('、')) : '無') + '</p></details></li>';
+  }, '沒有封存紀錄。');
+  const history = [
+    ...(state.reviews || []).map(entry => ({...entry, kind: 'review'})),
+    ...(state.rosterEvents || []).map(entry => ({...entry, kind: 'name'})),
+    ...(state.archives || []).map(entry => ({...entry, kind: 'archive'})),
+  ]
+    .sort((a, b) => eventTime(b.at) - eventTime(a.at)).slice(0, 50);
+  renderList('history', history, entry => {
+    let message = entry.kind === 'archive' ? '封存 ' + entry.seat + ' 號 ' + entry.name :
+      entry.kind === 'review' ? entry.name + ' · ' + statusNames[entry.before] + ' → ' + statusNames[entry.after] :
+        entry.studentId.replace('seat-', '') + ' 號 · ' + entry.before + ' → ' + entry.after;
+    if (entry.kind === 'review' && entry.previousStudent !== entry.studentId && entry.studentId) {
+      message += ' · 綁定 ' + entry.studentId.replace('seat-', '') + ' 號';
+    }
+    return '<li>' + html(message) + '<small>' + html(dateLabel(entry.at)) + ' · ' + html(entry.actor) + '</small></li>';
+  }, '沒有操作紀錄。');
 }
 
 function showRecord(value) {
@@ -380,8 +527,9 @@ function openFeature(id) {
   if (!access(id)) return;
   $('feature-content').classList.remove('record-content');
   const state = current();
-  if (id === 'role' && !demoMode) {
-    window.location.assign('./roles/');
+  const destination = platformPath(id, state.admin);
+  if (destination && !demoMode) {
+    window.location.assign(destination);
     return;
   }
   if (state.admin && personal(id)) {
@@ -400,6 +548,9 @@ function openFeature(id) {
       $('feature-content').textContent = '載入個人紀錄中…';
       featureSubscription = backend.watchRecord(activeStudent, id, showRecord, reportReadError);
     }
+  } else if (!demoMode) {
+    $('feature-content').textContent = '載入班級內容…';
+    featureSubscription = backend.watchShared(id, content => renderShared(id, content), reportReadError);
   } else if (id !== 'messageboard') {
     $('feature-content').textContent = '示範資料｜' + example;
   } else {
@@ -428,6 +579,27 @@ function openFeature(id) {
     }
   }
   $('feature-dialog').showModal();
+}
+
+function renderShared(id, content) {
+  const panel = $('feature-content');
+  if (id === 'contact') {
+    const entries = content.sort((a, b) => String(a.eventDate || '').localeCompare(String(b.eventDate || '')));
+    panel.innerHTML = entries.length ? '<ul class="posts">' + entries.map(entry =>
+      '<li><strong>' + html(entry.title) + '</strong>' + (entry.eventDate ? ' · ' + html(entry.eventDate) : '') +
+      (entry.detail ? '<div>' + html(entry.detail) + '</div>' : '') + '</li>').join('') + '</ul>' : '<p>目前沒有聯絡事項。</p>';
+    return;
+  }
+  if (!content?.seats?.length) {
+    panel.textContent = '管理員尚未發布座位表。';
+    return;
+  }
+  const columns = content.columns;
+  panel.innerHTML = '<p>講台</p><div class="table-wrap"><table aria-label="班級座位表"><tbody>' +
+    Array.from({length: Math.ceil(content.seats.length / columns)}, (_, row) => '<tr>' +
+      content.seats.slice(row * columns, (row + 1) * columns).map(seat =>
+        '<td>' + (seat === null ? '空位' : html(seat) + ' 號') + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table></div>';
 }
 
 function renderPosts(posts) {
@@ -465,6 +637,18 @@ function render() {
       '</p><span class="feature-tag">' + status + '</span>' +
       (allowed ? '<button class="button secondary" data-feature="' + id + '">' + action + label + '</button>' : '') + '</article>';
   }).join('');
+  if (requestedPlatform && !demoMode && state.ready && policyReady) {
+    const id = requestedPlatform;
+    const feature = features.find(([key]) => key === id);
+    if (feature && access(id, state)) {
+      requestedPlatform = undefined;
+      openFeature(id);
+    } else if (feature && !routeNotice) {
+      routeNotice = true;
+      notice(state.user ? feature[1] + '目前未對你的帳號開放。' :
+        '請使用 Google 登入，查看是否有權限使用' + feature[1] + '。');
+    }
+  }
 }
 
 function closeFeature() {
@@ -493,6 +677,7 @@ $('account').onclick = event => perform(event.currentTarget, () =>
   live.user ? backend.signOut() : backend.signIn());
 $('switch-mode').onclick = () => {
   closeFeature();
+  editingApplication = undefined;
   demoMode = !demoMode;
   $('management').replaceChildren();
   $('application').replaceChildren();
@@ -503,6 +688,7 @@ $('demo-controls').onclick = event => {
   const role = event.target.closest('button[data-demo]')?.dataset.demo;
   if (!role || demoRole === role) return;
   closeFeature();
+  editingApplication = undefined;
   demoRole = role;
   $('management').replaceChildren();
   $('application').replaceChildren();
@@ -515,11 +701,13 @@ try {
   const { connect } = await import('./firebase-preview.js');
   backend = await connect();
   backend.watchPolicy(policy => {
+    policyReady = true;
     live.policy = policy || emptyPolicy();
     if (!demoMode) render();
   }, reportReadError);
   backend.watchUser(async user => {
     closeSubscriptions();
+    editingApplication = undefined;
     if (!demoMode) {
       closeFeature();
       $('application').replaceChildren();
@@ -538,12 +726,18 @@ try {
         if (!demoMode) render();
       };
       if (session.admin) {
-        const stopApplications = backend.watchApplications(onApplications, reportReadError);
-        const stopRoster = backend.watchRoster(roster => {
-          session.roster = roster;
+        const receive = key => value => {
+          session[key] = value;
           if (!demoMode) render();
-        }, reportReadError);
-        closeSubscriptions = () => { stopApplications(); stopRoster(); };
+        };
+        const stops = [
+          backend.watchApplications(onApplications, reportReadError),
+          backend.watchRoster(receive('roster'), reportReadError),
+          backend.watchArchives(receive('archives'), reportReadError),
+          backend.watchReviews(receive('reviews'), reportReadError),
+          backend.watchRosterEvents(receive('rosterEvents'), reportReadError),
+        ];
+        closeSubscriptions = () => stops.forEach(stop => stop());
       } else {
         closeSubscriptions = backend.watchApplication(user.uid, onApplications, reportReadError);
       }

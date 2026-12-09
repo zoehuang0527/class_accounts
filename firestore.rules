@@ -19,7 +19,7 @@ service cloud.firestore {
     function roleAllows(feature) {
       let policyPath = /databases/$(database)/documents/settings/permissions;
       let role = application().role;
-      return application().status == 'approved' && exists(policyPath) &&
+      return application().status == 'approved' && bindingCurrent(application()) && exists(policyPath) &&
         (role == 'parent' || role == 'student') && get(policyPath).data[role][feature] == true;
     }
 
@@ -49,6 +49,16 @@ service cloud.firestore {
       return exists(rosterPath(studentId)) && get(rosterPath(studentId)).data.name.size() > 0;
     }
 
+    function seatCurrent(studentId, data) {
+      let student = get(rosterPath(studentId)).data;
+      return !('resetAt' in student) || data.createdAt > student.resetAt;
+    }
+
+    function bindingCurrent(data) {
+      let id = data.get('studentId', '');
+      return id == '' || seatCurrent(id, data);
+    }
+
     function releasesPreviousAccount(uid, data) {
       let oldStudent = resource.data.get('studentId', '');
       return resource.data.status != 'approved' || oldStudent == '' ||
@@ -60,13 +70,23 @@ service cloud.firestore {
     function validReview(uid) {
       let data = request.resource.data;
       let studentId = data.get('studentId', '');
-      return data.diff(resource.data).affectedKeys().hasOnly(['status', 'studentId']) &&
+      return data.diff(resource.data).affectedKeys().hasOnly(['status', 'studentId', 'reviewEvent']) &&
         data.status in ['approved', 'rejected', 'revoked'] &&
         (data.status == 'approved'
           ? studentId is string && studentId.matches('^seat-[0-9]{1,3}$') && namedStudent(studentId) &&
+            seatCurrent(studentId, data) && (data.seat == '' || seatCurrent('seat-' + data.seat, data)) &&
             existsAfter(quotaPath(studentId)) && reservesAccount(getAfter(quotaPath(studentId)).data, uid, data.role)
           : studentId == resource.data.get('studentId', '')) &&
-        releasesPreviousAccount(uid, data);
+        releasesPreviousAccount(uid, data) && freshReview(data.reviewEvent, uid, data);
+    }
+
+    function freshReview(id, uid, data) {
+      let event = getAfter(/databases/$(database)/documents/reviewEvents/$(id)).data;
+      return id != resource.data.get('reviewEvent', '') && event.uid == uid &&
+        event.name == resource.data.name &&
+        event.before == resource.data.status && event.after == data.status &&
+        event.previousStudent == resource.data.get('studentId', '') &&
+        event.studentId == data.get('studentId', '') && event.at == request.time;
     }
 
     function validSlotChange(previous, next, studentId, role) {
@@ -97,7 +117,7 @@ service cloud.firestore {
 
     function validApplication() {
       let data = request.resource.data;
-      return data.keys().hasOnly(['name', 'email', 'role', 'childName', 'seat', 'status', 'createdAt']) &&
+      return data.keys().hasOnly(['name', 'email', 'role', 'childName', 'seat', 'status', 'createdAt', 'previousApplication']) &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
         data.email == request.auth.token.email && data.status == 'pending' &&
         data.createdAt == request.time &&
@@ -120,8 +140,42 @@ service cloud.firestore {
     match /applications/{uid} {
       allow get: if admin() || (googleUser() && uid == request.auth.uid);
       allow list: if admin();
-      allow create: if googleUser() && uid == request.auth.uid && validApplication();
-      allow update: if admin() && validReview(uid);
+      allow create: if googleUser() && uid == request.auth.uid && validApplication() &&
+        !('previousApplication' in request.resource.data);
+      allow update: if (admin() && (validReview(uid) || archivedApplication(uid))) ||
+        (googleUser() && uid == request.auth.uid && validApplication() && validResubmission(uid));
+    }
+
+    function validResubmission(uid) {
+      let id = request.resource.data.previousApplication;
+      let version = getAfter(/databases/$(database)/documents/applications/$(uid)/previous/$(id)).data;
+      return resource.data.status in ['archived', 'revoked', 'rejected', 'pending'] &&
+        id != resource.data.get('previousApplication', '') && version == resource.data;
+    }
+
+    match /applications/{uid}/previous/{id} {
+      allow read: if admin();
+      allow create: if googleUser() && uid == request.auth.uid &&
+        request.resource.data == get(/databases/$(database)/documents/applications/$(uid)).data &&
+        getAfter(/databases/$(database)/documents/applications/$(uid)).data.previousApplication == id;
+    }
+
+    function archivedApplication(uid) {
+      let data = request.resource.data;
+      let studentId = resource.data.studentId;
+      let seat = getAfter(rosterPath(studentId)).data;
+      return resource.data.status == 'approved' && data.status == 'archived' &&
+        data.diff(resource.data).affectedKeys().hasOnly(['status', 'archiveId']) &&
+        seat.resetAt == request.time && data.archiveId == seat.archiveId &&
+        releasesPreviousAccount(uid, data);
+    }
+
+    match /reviewEvents/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.keys().hasOnly(
+        ['uid', 'name', 'before', 'after', 'previousStudent', 'studentId', 'actor', 'at']) &&
+        request.resource.data.actor == request.auth.token.email && request.resource.data.at == request.time &&
+        getAfter(/databases/$(database)/documents/applications/$(request.resource.data.uid)).data.reviewEvent == id;
     }
 
     match /settings/permissions {
@@ -136,10 +190,7 @@ service cloud.firestore {
 
     match /students/{studentId} {
       allow read: if admin();
-      allow update: if admin() && resource.data.name == '' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']) &&
-        request.resource.data.name is string && request.resource.data.name.size() > 0 &&
-        request.resource.data.name.size() <= 60;
+      allow update: if admin() && (validNameChange(studentId) || validReset(studentId));
 
       match /records/{feature} {
         allow get: if personalFeature(feature) && (admin() ||
@@ -151,6 +202,55 @@ service cloud.firestore {
           request.resource.data.text.size() <= 6000 && request.resource.data.updatedAt == request.time;
         allow delete: if personalFeature(feature) && admin();
       }
+    }
+
+    function validNameChange(studentId) {
+      let data = request.resource.data;
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
+        ((resource.data.name == '' && data.diff(resource.data).affectedKeys().hasOnly(['name'])) ||
+          (data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameEvent']) &&
+            getAfter(/databases/$(database)/documents/rosterEvents/$(data.nameEvent)).data.at == request.time &&
+            getAfter(/databases/$(database)/documents/rosterEvents/$(data.nameEvent)).data.studentId == studentId));
+    }
+
+    function recordAbsent(studentId, feature) {
+      return !existsAfter(/databases/$(database)/documents/students/$(studentId)/records/$(feature));
+    }
+
+    function validReset(studentId) {
+      let data = request.resource.data;
+      let archive = getAfter(/databases/$(database)/documents/studentArchives/$(data.archiveId)).data;
+      let board = /databases/$(database)/documents/classRoleBoards/current;
+      return resource.data.name != '' && data.name == '' && data.resetAt == request.time &&
+        data.diff(resource.data).affectedKeys().hasOnly(['name', 'resetAt', 'archiveId']) &&
+        archive.studentId == studentId && archive.seat == resource.data.seat &&
+        archive.name == resource.data.name && archive.at == request.time &&
+        recordAbsent(studentId, 'score') && recordAbsent(studentId, 'homework') &&
+        recordAbsent(studentId, 'attendance') && recordAbsent(studentId, 'award') &&
+        (!existsAfter(board) || !getAfter(board).data.assignments.values().hasAny([resource.data.seat])) &&
+        (!existsAfter(quotaPath(studentId)) ||
+          getAfter(quotaPath(studentId)).data == {'student': '', 'parent1': '', 'parent2': ''});
+    }
+
+    match /rosterEvents/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.keys().hasOnly(
+        ['studentId', 'before', 'after', 'actor', 'at']) &&
+        request.resource.data.actor == request.auth.token.email && request.resource.data.at == request.time &&
+        getAfter(rosterPath(request.resource.data.studentId)).data.nameEvent == id &&
+        getAfter(rosterPath(request.resource.data.studentId)).data.name == request.resource.data.after &&
+        get(rosterPath(request.resource.data.studentId)).data.name == request.resource.data.before;
+    }
+
+    match /studentArchives/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.keys().hasOnly(
+        ['studentId', 'seat', 'name', 'records', 'applications', 'assignments', 'actor', 'at']) &&
+        request.resource.data.records is map && request.resource.data.applications is map &&
+        request.resource.data.assignments is map &&
+        request.resource.data.actor == request.auth.token.email && request.resource.data.at == request.time &&
+        getAfter(rosterPath(request.resource.data.studentId)).data.archiveId == id &&
+        getAfter(rosterPath(request.resource.data.studentId)).data.resetAt == request.time;
     }
 
     match /studentAccounts/{studentId} {
@@ -178,13 +278,192 @@ service cloud.firestore {
       allow create, update: if admin() && validRoleBoard();
     }
 
+    function sharedFeature(feature) {
+      let policy = /databases/$(database)/documents/settings/permissions;
+      return admin() ||
+        (request.auth == null && exists(policy) && get(policy).data.guest[feature] == true) || allowed(feature);
+    }
+
+    // The teacher tools retain their data models. Student and parent views use
+    // the per-student documents, never the whole-class score or submission maps.
+    match /entries/{id} {
+      allow read: if sharedFeature('contact');
+      allow write: if admin();
+    }
+
+    match /{teacherCollection}/{id} {
+      allow read, write: if teacherCollection in [
+        'scoreContactProgress', 'scoreManualItems', 'scoreArchives',
+        'homeworkContactProgress', 'homeworkManualItems', 'homeworkArchives'
+      ] && admin();
+    }
+
+    match /users/{uid}/students/{seat} {
+      allow read, write: if admin() && uid == request.auth.uid;
+    }
+
+    match /users/{uid}/days/{day} {
+      allow read, write: if admin() && uid == request.auth.uid;
+      match /attendance/{studentId} {
+        allow read, write: if admin() && uid == request.auth.uid;
+      }
+    }
+
+    match /users/{uid}/charts/classroom {
+      allow read, write: if admin() && uid == request.auth.uid;
+    }
+
+    match /classrooms/{uid}/{collection}/{id} {
+      allow read, write: if collection in ['students', 'adjustments'] && admin() && uid == request.auth.uid;
+    }
+
+    match /classShared/chart {
+      allow get: if sharedFeature('chart');
+      allow create, update: if admin() && request.resource.data.keys().hasOnly(['columns', 'seats']) &&
+        request.resource.data.columns == 6 && request.resource.data.seats is list && request.resource.data.seats.size() == 36;
+    }
+
     match /previewPosts/{id} {
-      allow read: if admin() || allowed('messageboard');
-      allow create: if (admin() || allowed('messageboard')) &&
-        request.resource.data.keys().hasOnly(['text', 'createdAt']) &&
-        request.resource.data.text is string && request.resource.data.text.size() > 0 &&
-        request.resource.data.text.size() <= 400 && request.resource.data.createdAt == request.time;
-      allow delete: if admin();
+      allow read: if admin();
+    }
+
+    function boardMember() {
+      return admin() || allowed('messageboard');
+    }
+
+    function validIdentity(entry) {
+      return entry.uid == request.auth.uid
+        && entry.email == request.auth.token.email;
+    }
+
+    function validBody(body) {
+      return body is string && body.size() > 0 && body.size() <= 500;
+    }
+
+    function validMessage(entry) {
+      return validBody(entry.body) && entry.createdAt == request.time;
+    }
+
+    function validTag(post) {
+      return !post.keys().hasAny(['tag']) || post.tag in ['閒聊', '班務', '學習', '其他'];
+    }
+
+    function activePost(post) {
+      return post != null && !post.get('deleted', false);
+    }
+
+    function validPost(post) {
+      return post.keys().hasOnly(['uid', 'email', 'author', 'body', 'anonymous', 'hidden', 'createdAt', 'tag'])
+        && validIdentity(post)
+        && post.author == request.auth.token.get('name', '同學')
+        && validMessage(post)
+        && post.anonymous is bool
+        && post.hidden is bool
+        && validTag(post);
+    }
+
+    function matchesSharedVersion(post, shared) {
+      return shared.keys().hasOnly(['author', 'body', 'anonymous', 'createdAt', 'tag'])
+        && shared.author == (post.anonymous ? '匿名同學' : post.author)
+        && shared.body == post.body
+        && shared.anonymous == post.anonymous
+        && shared.createdAt == post.createdAt
+        && shared.get('tag', null) == post.get('tag', null);
+    }
+
+    match /posts/{id} {
+      allow read: if boardMember() && (admin() || resource.data.uid == request.auth.uid);
+      allow create: if boardMember() && validPost(request.resource.data)
+        && (request.resource.data.hidden
+          || matchesSharedVersion(request.resource.data,
+            getAfter(/databases/$(database)/documents/sharedPosts/$(id)).data));
+
+      function postPath() {
+        return /databases/$(database)/documents/posts/$(id);
+      }
+
+      function sharedPath() {
+        return /databases/$(database)/documents/sharedPosts/$(id);
+      }
+
+      function canEditPost(next) {
+        return next.diff(resource.data).affectedKeys().hasOnly(['body', 'tag'])
+          && validBody(next.body) && validTag(next)
+          && (resource.data.hidden || matchesSharedVersion(next, getAfter(sharedPath()).data));
+      }
+
+      function canRemovePost(next) {
+        // Reserve the ID so a new post cannot expose old replies.
+        return next == {'uid': request.auth.uid, 'deleted': true}
+          && !existsAfter(sharedPath());
+      }
+
+      allow update: if boardMember() && activePost(resource.data) && resource.data.uid == request.auth.uid
+        && (canRemovePost(request.resource.data) || canEditPost(request.resource.data));
+
+      function canReadThread() {
+        let post = get(postPath()).data;
+        return boardMember() && activePost(post)
+          && (post.hidden == false || admin() || post.uid == request.auth.uid);
+      }
+
+      function canReply() {
+        let post = getAfter(postPath()).data;
+        return boardMember() && activePost(post) && (post.hidden ? admin() : post.uid != request.auth.uid);
+      }
+
+      match /replies/{replyId} {
+        function accountPath() {
+          return /databases/$(database)/documents/posts/$(id)/replyAccounts/$(replyId);
+        }
+
+        function ownsReply() {
+          return get(accountPath()).data.uid == request.auth.uid;
+        }
+
+        allow read: if canReadThread();
+        allow create: if canReply()
+          && request.resource.data.keys().hasOnly(['author', 'body', 'createdAt'])
+          && request.resource.data.author == request.auth.token.get('name', '同學')
+          && validMessage(request.resource.data)
+          && !exists(accountPath())
+          && validIdentity(getAfter(accountPath()).data);
+        allow update: if canReply() && ownsReply()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body'])
+          && validBody(request.resource.data.body);
+        allow delete: if canReply() && ownsReply() && !existsAfter(accountPath());
+      }
+
+      match /replyAccounts/{replyId} {
+        function replyPath() {
+          return /databases/$(database)/documents/posts/$(id)/replies/$(replyId);
+        }
+        allow read: if canReadThread() && (admin() || resource.data.uid == request.auth.uid);
+        allow create: if canReply()
+          && request.resource.data.keys().hasOnly(['uid', 'email'])
+          && validIdentity(request.resource.data)
+          && !exists(replyPath()) && existsAfter(replyPath());
+        allow delete: if canReply() && resource.data.uid == request.auth.uid
+          && exists(replyPath()) && !existsAfter(replyPath());
+      }
+    }
+
+    match /sharedPosts/{id} {
+      function originalPath() {
+        return /databases/$(database)/documents/posts/$(id);
+      }
+
+      function matchesOriginal() {
+        let post = getAfter(originalPath()).data;
+        return activePost(post) && post.uid == request.auth.uid
+          && post.hidden == false && matchesSharedVersion(post, request.resource.data);
+      }
+
+      allow read: if boardMember();
+      allow create: if boardMember() && !exists(originalPath()) && matchesOriginal();
+      allow update: if boardMember() && matchesOriginal();
+      allow delete: if boardMember() && get(originalPath()).data.uid == request.auth.uid
+        && getAfter(originalPath()).data.get('deleted', false) == true;
     }
   }
 }

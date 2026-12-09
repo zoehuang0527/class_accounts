@@ -14,6 +14,11 @@ export async function connect() {
   const document = (collection, id) => store.doc(db, collection, id);
   const permissions = document('settings', 'permissions');
   const list = name => store.collection(db, name);
+  const actor = () => auth.currentUser.email;
+  const stamp = () => store.serverTimestamp();
+  const roster = id => document('students', id);
+  const record = (id, feature) => store.doc(db, 'students', id, 'records', feature);
+  const emptyQuota = {student: '', parent1: '', parent2: ''};
 
   function review(uid, fields) {
     const application = document('applications', uid);
@@ -25,7 +30,7 @@ export async function connect() {
       for (const id of new Set([previousId, nextId].filter(Boolean))) {
         const ref = document('studentAccounts', id);
         const snapshot = await transaction.get(ref);
-        quotas.set(id, {ref, data: snapshot.data() || {student: '', parent1: '', parent2: ''}});
+        quotas.set(id, {ref, data: snapshot.data() || {...emptyQuota}});
       }
       if (previousId && previousId !== nextId) {
         const data = quotas.get(previousId).data;
@@ -41,12 +46,138 @@ export async function connect() {
         data[seat] = uid;
       }
       for (const {ref, data} of quotas.values()) transaction.set(ref, data);
-      transaction.update(application, fields);
+      const event = store.doc(list('reviewEvents'));
+      transaction.set(event, {
+        uid, name: current.name, before: current.status, after: fields.status,
+        previousStudent: current.studentId || '', studentId: fields.studentId || current.studentId || '',
+        actor: actor(), at: stamp(),
+      });
+      transaction.update(application, {...fields, reviewEvent: event.id});
     });
+  }
+
+  function apply(uid, fields, repeat) {
+    const ref = document('applications', uid);
+    if (!repeat) return store.setDoc(ref, {...fields, createdAt: stamp()});
+    const version = store.doc(store.collection(ref, 'previous'));
+    return store.runTransaction(db, async transaction => {
+      const previous = (await transaction.get(ref)).data();
+      transaction.set(version, previous);
+      transaction.set(ref, {...fields, createdAt: stamp(), previousApplication: version.id});
+    });
+  }
+
+  function nameStudent(id, name, expected) {
+    return store.runTransaction(db, async transaction => {
+      const ref = roster(id);
+      const current = (await transaction.get(ref)).data();
+      if (current.name !== expected.name || (current.archiveId || '') !== (expected.archiveId || '')) {
+        throw new Error('seat-changed');
+      }
+      if (current.name === name) return;
+      if (!current.name) {
+        transaction.update(ref, {name});
+        return;
+      }
+      const event = store.doc(list('rosterEvents'));
+      transaction.set(event, {studentId: id, before: current.name, after: name, actor: actor(), at: stamp()});
+      transaction.update(ref, {name, nameEvent: event.id});
+    });
+  }
+
+  async function archiveStudent(id, expected, features) {
+    const { listRoles } = await import('./roles/board.js');
+    const related = await Promise.all([['seat', expected.seat], ['studentId', id]].map(([field, value]) =>
+      store.getDocsFromServer(store.query(list('applications'), store.where(field, '==', value)))));
+    return store.runTransaction(db, async transaction => {
+      const ref = roster(id);
+      const student = (await transaction.get(ref)).data();
+      if (!student.name || student.name !== expected.name || (student.archiveId || '') !== (expected.archiveId || '')) {
+        throw new Error('seat-changed');
+      }
+      const quota = document('studentAccounts', id);
+      const board = document('classRoleBoards', 'current');
+      const [slots, roleBoard, ...records] = await Promise.all([quota, board, ...features.map(feature => record(id, feature))]
+        .map(ref => transaction.get(ref)));
+      const bound = new Set(Object.values(slots.data() || {}).filter(Boolean));
+      const ids = new Set([...bound, ...related.flatMap(snapshot => snapshot.docs.map(item => item.id))]);
+      const applications = await Promise.all([...ids].map(uid => transaction.get(document('applications', uid))));
+      if (applications.some(item => bound.has(item.id) &&
+        (item.data()?.status !== 'approved' || item.data().studentId !== id))) {
+        throw new Error('seat-changed');
+      }
+      const former = applications.filter(item => {
+        if (bound.has(item.id)) return true;
+        const data = item.data();
+        return data && (!student.resetAt || data.createdAt?.toMillis() > student.resetAt.toMillis()) &&
+          (data.studentId ? data.studentId === id : data.seat === student.seat);
+      });
+      const assignmentMap = roleBoard.data()?.assignments || {};
+      const labels = Object.fromEntries(roleBoard.exists() ? listRoles(roleBoard.data()).map(role => [role.id, role.name]) : []);
+      const assignments = Object.fromEntries(Object.entries(assignmentMap).filter(([, seat]) => seat === student.seat)
+        .map(([key]) => [key, labels[key] || key]));
+      const archive = store.doc(list('studentArchives'));
+      transaction.set(archive, {
+        studentId: id, seat: student.seat, name: student.name,
+        records: Object.fromEntries(records.filter(item => item.exists()).map(item => [item.id, item.data()])),
+        applications: Object.fromEntries(former.map(item => [item.id, item.data()])),
+        assignments, actor: actor(), at: stamp(),
+      });
+      for (const item of records) if (item.exists()) transaction.delete(item.ref);
+      for (const item of applications) {
+        if (bound.has(item.id)) transaction.update(item.ref, {status: 'archived', archiveId: archive.id});
+      }
+      if (slots.exists()) transaction.set(quota, emptyQuota);
+      if (Object.keys(assignments).length) transaction.update(board, {
+        assignments: Object.fromEntries(Object.entries(assignmentMap).filter(([, seat]) => seat !== student.seat)),
+      });
+      transaction.update(ref, {name: '', archiveId: archive.id, resetAt: stamp()});
+    });
+  }
+
+  function changeRecord(id, feature, expectedArchive, text) {
+    return store.runTransaction(db, async transaction => {
+      const student = (await transaction.get(roster(id))).data();
+      if (!student.name || (student.archiveId || '') !== expectedArchive) throw new Error('seat-changed');
+      const ref = record(id, feature);
+      if (text === undefined) transaction.delete(ref);
+      else transaction.set(ref, {text, updatedAt: stamp()});
+    });
+  }
+
+  const recent = (name, callback, error) => store.onSnapshot(
+    store.query(list(name), store.orderBy('at', 'desc'), store.limit(50)),
+    snap => callback(snap.docs.map(doc => ({id: doc.id, ...doc.data()}))), error);
+
+  function watchPlatformAccount(user, platform, callback, error) {
+    const values = {};
+    const refs = {
+      admin: document('admins', user.email),
+      application: document('applications', user.uid),
+      policy: permissions,
+    };
+    const stops = Object.entries(refs).map(([key, ref]) => store.onSnapshot(ref, {includeMetadataChanges: true}, snap => {
+      if (snap.metadata.fromCache) return;
+      values[key] = snap.data() || null;
+      if (!Object.keys(refs).every(name => name in values)) return;
+      const application = values.application;
+      callback({admin: Boolean(values.admin), allowed: application?.status === 'approved' &&
+        values.policy?.[application.role]?.[platform] === true});
+    }, error));
+    return () => stops.forEach(stop => stop());
+  }
+
+  function watchShared(id, callback, error) {
+    const source = id === 'contact' ? list('entries') : document('classShared', 'chart');
+    return store.onSnapshot(source, {includeMetadataChanges: true}, snap => {
+      if (snap.metadata.fromCache) return;
+      callback(id === 'contact' ? snap.docs.map(entry => entry.data()) : snap.data());
+    }, error);
   }
 
   return {
     watchUser: callback => authApi.onAuthStateChanged(auth, callback),
+    watchPlatformAccount, watchShared,
     signIn: () => authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider()),
     signOut: () => authApi.signOut(auth),
     isAdmin: async email => (await store.getDoc(document('admins', email))).exists(),
@@ -55,19 +186,25 @@ export async function connect() {
       snap => callback(snap.exists() ? {[uid]: snap.data()} : {}), error),
     watchApplications: (callback, error) => store.onSnapshot(list('applications'),
       snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
-    apply: (uid, fields) => store.setDoc(document('applications', uid), {...fields, createdAt: store.serverTimestamp()}),
+    apply,
     review,
     watchRoster: (callback, error) => store.onSnapshot(list('students'),
       snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
-    nameStudent: (seat, name) => store.updateDoc(document('students', 'seat-' + seat), {name}),
+    nameStudent, archiveStudent,
+    watchArchives: (callback, error) => store.onSnapshot(store.query(list('studentArchives'), store.orderBy('at', 'desc')),
+      snap => callback(snap.docs.map(doc => ({id: doc.id, ...doc.data()}))), error),
+    watchReviews: (callback, error) => recent('reviewEvents', callback, error),
+    watchRosterEvents: (callback, error) => recent('rosterEvents', callback, error),
+    readDraft: async (feature, student) => {
+      const { personalDraft } = await import('./platform-records.js');
+      return personalDraft(store, db, auth.currentUser.uid, feature, student);
+    },
     readRecord: async (id, feature) =>
       (await store.getDocFromServer(store.doc(db, 'students', id, 'records', feature))).data()?.text || '',
     watchRecord: (id, feature, callback, error) => store.onSnapshot(
       store.doc(db, 'students', id, 'records', feature), {includeMetadataChanges: true},
       snap => { if (!snap.metadata.fromCache) callback(snap.data()?.text || ''); }, error),
-    saveRecord: (id, feature, text) => store.setDoc(store.doc(db, 'students', id, 'records', feature),
-      {text, updatedAt: store.serverTimestamp()}),
-    removeRecord: (id, feature) => store.deleteDoc(store.doc(db, 'students', id, 'records', feature)),
+    changeRecord,
     savePolicy: policy => store.setDoc(permissions, policy),
     watchPosts: (callback, error) => store.onSnapshot(store.query(list('previewPosts'),
       store.orderBy('createdAt', 'desc'), store.limit(40)), snap => callback(snap.docs.map(doc => doc.data())), error),

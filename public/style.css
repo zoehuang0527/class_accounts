@@ -61,6 +61,9 @@ th:not(:first-child), td:not(:first-child) { text-align: center; }
 .binding { display: block; max-width: 320px; margin-top: 10px; }
 .binding select { margin-top: 4px; }
 .claim-details { color: var(--muted); margin: 4px 0 8px; font-size: .9rem; }
+.review-filters { margin-bottom: 12px; }
+#archives summary { cursor: pointer; font-weight: 700; }
+#archives details > :not(summary) { margin-inline-start: 18px; }
 .section-title { margin-top: 28px; }
 .wide-field { grid-column: 1 / -1; }
 .record-content, .posts li { white-space: pre-wrap; overflow-wrap: anywhere; }

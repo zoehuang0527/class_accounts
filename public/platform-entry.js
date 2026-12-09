@@ -1,0 +1,49 @@
+import { connect } from './firebase-preview.js';
+import { portalPath } from './platforms.js';
+
+const script = document.querySelector('script[data-platform][data-entry]');
+const {platform, entry} = script.dataset;
+const returnToPortal = () => location.replace(portalPath(platform));
+const status = document.getElementById('central-access');
+const back = document.createElement('a');
+back.href = '/';
+back.textContent = '回班級權限中心';
+back.className = 'central-platform-back';
+
+try {
+  const backend = await connect();
+  let unsubscribe = () => {};
+  let session = 0;
+  let loaded;
+  backend.watchUser(async user => {
+    const ticket = ++session;
+    unsubscribe();
+    if (!user) { returnToPortal(); return; }
+    try {
+      const update = (account) => {
+        if (ticket !== session) return;
+        if (!account.admin && (platform !== 'messageboard' || !account.allowed)) {
+          returnToPortal();
+          return;
+        }
+        if (loaded) return;
+        document.body.prepend(back);
+        document.body.hidden = false;
+        loaded = import(new URL(entry, document.baseURI)).catch(showError);
+      };
+      unsubscribe = backend.watchPlatformAccount(user, platform, update, showError);
+    } catch (error) {
+      showError(error);
+    }
+  });
+} catch (error) {
+  showError(error);
+}
+
+function showError(error) {
+  console.error(error.code || error.message);
+  status.textContent = '暫時無法確認班級權限，請回班級權限中心再試一次。';
+  status.hidden = false;
+  document.body.replaceChildren(back, status);
+  document.body.hidden = false;
+}

@@ -1,0 +1,9 @@
+.central-platform-back {
+  display: block;
+  padding: 8px 16px;
+  background: #e4f2f7;
+  color: #172b46;
+  font-weight: 700;
+}
+#central-access { margin: 16px; }
+body[hidden] { display: none !important; }
