@@ -3,7 +3,6 @@ import { portalPath } from './platforms.js';
 
 const script = document.querySelector('script[data-platform][data-entry]');
 const {platform, entry} = script.dataset;
-const returnToPortal = () => location.replace(portalPath(platform));
 const status = document.getElementById('central-access');
 const back = document.createElement('a');
 back.href = '/';
@@ -18,25 +17,42 @@ try {
   const backend = await connect();
   let unsubscribe = () => {};
   let session = 0;
-  let loaded;
+  let loadedAccount;
+  let navigating = false;
+  const leave = (navigate) => {
+    if (navigating) return;
+    navigating = true;
+    document.body.hidden = true;
+    navigate();
+  };
+  const returnToPortal = () => leave(() => location.replace(portalPath(platform)));
   backend.watchUser(async user => {
     const ticket = ++session;
     unsubscribe();
     if (!user) { returnToPortal(); return; }
     try {
       const update = (account) => {
-        if (ticket !== session) return;
+        if (ticket !== session || navigating) return;
         if (!account.admin && (platform !== 'messageboard' || !account.allowed)) {
           returnToPortal();
           return;
         }
-        if (loaded) return;
+        if (loadedAccount) {
+          if (platform === 'messageboard'
+            && (loadedAccount.uid !== user.uid || loadedAccount.admin !== account.admin)) {
+            leave(() => location.reload());
+          }
+          return;
+        }
+        loadedAccount = {uid: user.uid, admin: account.admin};
         document.body.prepend(back);
         if (account.admin && ['score', 'homework', 'attendance', 'award', 'chart'].includes(platform)) back.after(rosterLink);
         document.body.hidden = false;
-        loaded = import(new URL(entry, document.baseURI)).catch(showError);
+        import(new URL(entry, document.baseURI)).catch(showError);
       };
-      unsubscribe = backend.watchPlatformAccount(user, platform, update, showError);
+      unsubscribe = backend.watchPlatformAccount(user, platform, update, error => {
+        if (ticket === session && !navigating) showError(error);
+      });
     } catch (error) {
       showError(error);
     }

@@ -5,5 +5,5 @@
   "attendance": {"repository":"https://github.com/zoehuang0527/class_attendance.git","revision":"7a4ff773414a851d7474cc70a08876e047bb9bb0","project":"class-attendance-zoe-20261205","site":"class-attendance-zoe-20261205"},
   "award": {"repository":"https://github.com/zoehuang0527/class_award.git","revision":"5b176d92b304029dbde8b1eb5339998649679660","project":"class-915","site":"class-915"},
   "chart": {"repository":"https://github.com/zoehuang0527/class_chart.git","revision":"c34322f848cc344576ec5664c0e5a015c370431d","project":"class-915","site":"class-915-seating"},
-  "messageboard": {"repository":"https://github.com/zoehuang0527/class_messageboard.git","revision":"8f25e4517419a5ca543c2898f914cda67df7a44b","project":"class-board-zoe-20261206","site":"class-board-zoe-20261206"}
+  "messageboard": {"repository":"https://github.com/zoehuang0527/class_messageboard.git","revision":"5cbbeada68188cfff6b82526018889ed743eb4e1","project":"class-board-zoe-20261206","site":"class-board-zoe-20261206"}
 }

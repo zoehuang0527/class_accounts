@@ -521,6 +521,41 @@ service cloud.firestore {
       return admin() || allowed('messageboard');
     }
 
+    function boardRetentionExpired(deletedAt) {
+      let now = request.time + duration.value(8, 'h');
+      let deleted = deletedAt + duration.value(8, 'h');
+      let months = (now.year() - deleted.year()) * 12 + now.month() - deleted.month();
+      let tomorrow = now + duration.value(1, 'd');
+      return months > 6 || (months == 6 &&
+        (now.day() >= deleted.day() || tomorrow.month() != now.month()));
+    }
+
+    function archivedBoardEntry(data, original) {
+      return data.original == original && data.createdAt == original.createdAt && data.deletedAt == request.time;
+    }
+
+    match /boardDeletedPosts/{id} {
+      function postPath() {
+        return /databases/$(database)/documents/posts/$(id);
+      }
+
+      allow read: if admin();
+      allow create: if boardMember()
+        && get(postPath()).data.uid == request.auth.uid
+        && getAfter(postPath()).data == {'uid': request.auth.uid, 'deleted': true}
+        && request.resource.data.keys().hasOnly(['original', 'createdAt', 'deletedAt'])
+        && archivedBoardEntry(request.resource.data, get(postPath()).data);
+      allow delete: if admin() && boardRetentionExpired(resource.data.deletedAt);
+    }
+
+    // These collection names are reserved for the board's monthly export and cleanup.
+    match /{path=**}/replies/{replyId} {
+      allow list: if admin();
+    }
+    match /{path=**}/boardDeletedReplies/{replyId} {
+      allow list: if admin();
+    }
+
     function validIdentity(entry) {
       return entry.uid == request.auth.uid
         && entry.email == request.auth.token.email;
@@ -582,10 +617,44 @@ service cloud.firestore {
           && (resource.data.hidden || matchesSharedVersion(next, getAfter(sharedPath()).data));
       }
 
+      function postTrashPath() {
+        return /databases/$(database)/documents/boardDeletedPosts/$(id);
+      }
+
       function canRemovePost(next) {
-        // Reserve the ID so a new post cannot expose old replies.
+        // Keep the ID reserved even after the archived contents are purged.
         return next == {'uid': request.auth.uid, 'deleted': true}
-          && !existsAfter(sharedPath());
+          && !existsAfter(sharedPath())
+          && !exists(postTrashPath())
+          && archivedBoardEntry(getAfter(postTrashPath()).data, resource.data);
+      }
+
+      function canPurgeThread() {
+        return admin() && get(postPath()).data.get('deleted', false)
+          && boardRetentionExpired(get(postTrashPath()).data.deletedAt);
+      }
+
+      function replyPath(replyId) {
+        return /databases/$(database)/documents/posts/$(id)/replies/$(replyId);
+      }
+
+      function replyAccountPath(replyId) {
+        return /databases/$(database)/documents/posts/$(id)/replyAccounts/$(replyId);
+      }
+
+      function replyTrashPath(replyId) {
+        return /databases/$(database)/documents/posts/$(id)/boardDeletedReplies/$(replyId);
+      }
+
+      match /boardDeletedReplies/{replyId} {
+        allow read: if admin();
+        allow create: if canReply()
+          && get(replyAccountPath(replyId)).data.uid == request.auth.uid
+          && !existsAfter(replyPath(replyId)) && !existsAfter(replyAccountPath(replyId))
+          && request.resource.data.keys().hasOnly(['original', 'account', 'createdAt', 'deletedAt'])
+          && request.resource.data.account == get(replyAccountPath(replyId)).data
+          && archivedBoardEntry(request.resource.data, get(replyPath(replyId)).data);
+        allow delete: if admin() && boardRetentionExpired(resource.data.deletedAt);
       }
 
       allow update: if boardMember() && activePost(resource.data) && resource.data.uid == request.auth.uid
@@ -603,12 +672,8 @@ service cloud.firestore {
       }
 
       match /replies/{replyId} {
-        function accountPath() {
-          return /databases/$(database)/documents/posts/$(id)/replyAccounts/$(replyId);
-        }
-
         function ownsReply() {
-          return get(accountPath()).data.uid == request.auth.uid;
+          return get(replyAccountPath(replyId)).data.uid == request.auth.uid;
         }
 
         allow read: if canReadThread();
@@ -616,25 +681,29 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['author', 'body', 'createdAt'])
           && request.resource.data.author == request.auth.token.get('name', '同學')
           && validMessage(request.resource.data)
-          && !exists(accountPath())
-          && validIdentity(getAfter(accountPath()).data);
+          && !exists(replyAccountPath(replyId)) && !exists(replyTrashPath(replyId))
+          && validIdentity(getAfter(replyAccountPath(replyId)).data);
         allow update: if canReply() && ownsReply()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body'])
           && validBody(request.resource.data.body);
-        allow delete: if canReply() && ownsReply() && !existsAfter(accountPath());
+        allow delete: if canPurgeThread() || (canReply() && ownsReply()
+          && !existsAfter(replyAccountPath(replyId))
+          && !exists(replyTrashPath(replyId))
+          && archivedBoardEntry(getAfter(replyTrashPath(replyId)).data, resource.data));
       }
 
       match /replyAccounts/{replyId} {
-        function replyPath() {
-          return /databases/$(database)/documents/posts/$(id)/replies/$(replyId);
-        }
-        allow read: if canReadThread() && (admin() || resource.data.uid == request.auth.uid);
+        allow list: if admin();
+        allow get: if canReadThread() && (admin() || resource.data.uid == request.auth.uid);
+        allow list: if canReadThread() && resource.data.uid == request.auth.uid;
         allow create: if canReply()
           && request.resource.data.keys().hasOnly(['uid', 'email'])
           && validIdentity(request.resource.data)
-          && !exists(replyPath()) && existsAfter(replyPath());
-        allow delete: if canReply() && resource.data.uid == request.auth.uid
-          && exists(replyPath()) && !existsAfter(replyPath());
+          && !exists(replyPath(replyId)) && existsAfter(replyPath(replyId));
+        allow delete: if canPurgeThread() || (canReply() && resource.data.uid == request.auth.uid
+          && exists(replyPath(replyId)) && !existsAfter(replyPath(replyId))
+          && !exists(replyTrashPath(replyId))
+          && getAfter(replyTrashPath(replyId)).data.account == resource.data);
       }
     }
 

@@ -3,8 +3,8 @@ import test from 'node:test';
 import { bySeat, projectGrades } from '../public/student-links.js';
 import { initializeApp, deleteApp } from 'firebase/app';
 import {
-  collection, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore,
-  serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
+  collection, collectionGroup, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore,
+  query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
 const project = 'demo-class-accounts';
@@ -26,7 +26,7 @@ function user(uid, guest = false) {
 async function seed(path, fields) {
   const response = await fetch('http://' + target + '/v1/projects/' + project + '/databases/(default)/documents/' + path, {
     method:'PATCH', headers: {Authorization:'Bearer owner', 'content-type':'application/json'},
-    body: JSON.stringify({fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, {stringValue:value}]))}),
+    body: JSON.stringify({fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value instanceof Date ? {timestampValue: value.toISOString()} : {stringValue:value}]))}),
   });
   assert.ok(response.ok, await response.text());
 }
@@ -47,7 +47,9 @@ const claim = (db, uid, seat, role) => setDoc(application(db, uid), {
 async function review(db, uid, studentId, next) {
   const current = (await getDocFromServer(application(db, uid))).data();
   const limit = (await getDocFromServer(quota(db, studentId))).data() || empty;
-  const field = current.role === 'parent' ? (limit.parent1 ? 'parent2' : 'parent1') : 'student';
+  const field = current.role === 'parent'
+    ? (limit.parent1 && limit.parent1 !== uid ? 'parent2' : 'parent1')
+    : 'student';
   const event = doc(collection(db, 'reviewEvents'));
   const batch = writeBatch(db);
   batch.set(quota(db, studentId), {...limit, [field]: next === 'approved' ? uid : ''});
@@ -214,6 +216,157 @@ test('attendance drafts require the central admin and a named student with a val
     await setDoc(doc(teacher, ...path), {...leave, status: 'present', leaveType: '',
       bulkId: '1c51c6a7-8f8f-47ad-ace9-c86d81d73bc5'});
     await setDoc(doc(teacher, ...path), leave);
+  } finally {
+    await Promise.all(apps.splice(0).map(deleteApp));
+  }
+});
+
+test('central accounts enforce messageboard membership, privacy and ownership on writes', async () => {
+  const original = (db, id) => doc(db, 'posts', id);
+  const shared = (db, id) => doc(db, 'sharedPosts', id);
+  const response = (db, id, replyId) => doc(db, 'posts', id, 'replies', replyId);
+  const responseAccount = (db, id, replyId) => doc(db, 'posts', id, 'replyAccounts', replyId);
+  const identity = uid => ({uid, email: uid + '@example.test'});
+
+  function publish(db, uid, id, {hidden = false, anonymous = false} = {}) {
+    const message = {body: 'Original', tag: '班務', author: '同學', anonymous, createdAt: serverTimestamp()};
+    const batch = writeBatch(db);
+    batch.set(original(db, id), {...message, ...identity(uid), hidden});
+    if (!hidden) batch.set(shared(db, id), {...message, author: anonymous ? '匿名同學' : message.author});
+    return batch.commit();
+  }
+
+  function reply(db, uid, id, replyId) {
+    const batch = writeBatch(db);
+    batch.set(response(db, id, replyId), {body: 'Reply', author: '同學', createdAt: serverTimestamp()});
+    batch.set(responseAccount(db, id, replyId), identity(uid));
+    return batch.commit();
+  }
+
+  function edit(db, id, body) {
+    const batch = writeBatch(db);
+    batch.update(original(db, id), {body});
+    batch.update(shared(db, id), {body});
+    return batch.commit();
+  }
+
+  const archive = (db, id) => doc(db, 'boardDeletedPosts', id);
+  const archivedReply = (db, id, replyId) => doc(db, 'posts', id, 'boardDeletedReplies', replyId);
+
+  async function remove(db, uid, id, sourceDb = db) {
+    // Use the same snapshot fields a permitted author reads before deleting.
+    const source = (await getDocFromServer(original(sourceDb, id))).data();
+    const batch = writeBatch(db);
+    batch.set(archive(db, id), {original:source, createdAt:source.createdAt, deletedAt:serverTimestamp()});
+    batch.set(original(db, id), {uid, deleted: true});
+    batch.delete(shared(db, id));
+    return batch.commit();
+  }
+
+
+  try {
+    await seed('admins/admin@example.test', {});
+    await seed('students/seat-30', {name:'Board student', seat:'30'});
+    const admin = user('admin');
+    const author = user('board-author');
+    const peer = user('board-peer');
+    const pending = user('board-pending');
+    const guest = user('board-guest', true);
+    const permissions = policy();
+    permissions.student.messageboard = permissions.parent.messageboard = true;
+    const settings = doc(admin, 'settings', 'permissions');
+    await setDoc(settings, permissions);
+    await claim(author, 'board-author', '30', 'student');
+    await claim(peer, 'board-peer', '30', 'parent');
+    await claim(pending, 'board-pending', '30', 'parent');
+    await review(admin, 'board-author', 'seat-30', 'approved');
+    await review(admin, 'board-peer', 'seat-30', 'approved');
+
+    await denied(publish(guest, 'board-guest', 'board-guest-post'));
+    await denied(publish(pending, 'board-pending', 'board-pending-post'));
+    await publish(author, 'board-author', 'board-anonymous', {anonymous:true});
+    await publish(author, 'board-author', 'board-private', {hidden:true, anonymous:true});
+    const visible = (await getDocFromServer(shared(peer, 'board-anonymous'))).data();
+    assert.equal(visible.author, '匿名同學');
+    assert.equal(visible.uid, undefined);
+    assert.equal(visible.email, undefined);
+    await denied(getDocFromServer(original(peer, 'board-anonymous')));
+    await denied(getDocFromServer(original(peer, 'board-private')));
+    assert.equal((await getDocFromServer(shared(peer, 'board-private'))).exists(), false);
+    assert.equal((await getDocFromServer(original(admin, 'board-private'))).data().uid, 'board-author');
+
+    await reply(peer, 'board-peer', 'board-anonymous', 'peer-reply');
+    await denied(reply(author, 'board-author', 'board-anonymous', 'self-reply'));
+    await denied(reply(peer, 'board-peer', 'board-private', 'unapproved-reply'));
+    await seed('admins/board-peer@example.test', {});
+    await reply(peer, 'board-peer', 'board-private', 'private-reply');
+    assert.equal((await getDocFromServer(response(author, 'board-private', 'private-reply'))).data().body, 'Reply');
+    const revokeAdmin = await fetch('http://' + target + '/v1/projects/' + project +
+      '/databases/(default)/documents/admins/board-peer@example.test', {
+      method:'DELETE', headers:{Authorization:'Bearer owner'},
+    });
+    assert.ok(revokeAdmin.ok);
+    await denied(getDocFromServer(response(peer, 'board-private', 'private-reply')));
+    await denied(reply(peer, 'board-peer', 'board-private', 'after-demotion'));
+    assert.ok((await getDocFromServer(shared(peer, 'board-anonymous'))).exists());
+
+    await denied(edit(peer, 'board-anonymous', 'Forbidden'));
+    await denied(remove(peer, 'board-peer', 'board-anonymous', author));
+    await denied(updateDoc(response(author, 'board-anonymous', 'peer-reply'), {body:'Forbidden'}));
+    await denied(deleteDoc(response(author, 'board-anonymous', 'peer-reply')));
+    await edit(author, 'board-anonymous', 'Edited');
+    assert.equal((await getDocFromServer(shared(peer, 'board-anonymous'))).data().body, 'Edited');
+    await updateDoc(response(peer, 'board-anonymous', 'peer-reply'), {body:'Edited reply'});
+    assert.equal((await getDocFromServer(response(author, 'board-anonymous', 'peer-reply'))).data().body, 'Edited reply');
+    const removedReply = (await getDocFromServer(response(peer, 'board-anonymous', 'peer-reply'))).data();
+    const removeReply = writeBatch(peer);
+    removeReply.set(archivedReply(peer, 'board-anonymous', 'peer-reply'), {
+      original:removedReply, account:identity('board-peer'),
+      createdAt:removedReply.createdAt, deletedAt:serverTimestamp()
+    });
+    removeReply.delete(response(peer, 'board-anonymous', 'peer-reply'));
+    removeReply.delete(responseAccount(peer, 'board-anonymous', 'peer-reply'));
+    await removeReply.commit();
+    assert.equal((await getDocFromServer(response(author, 'board-anonymous', 'peer-reply'))).exists(), false);
+    await reply(peer, 'board-peer', 'board-anonymous', 'remaining-reply');
+
+    await updateDoc(settings, {'parent.messageboard': false});
+    await denied(getDocFromServer(shared(peer, 'board-anonymous')));
+    await denied(reply(peer, 'board-peer', 'board-anonymous', 'after-role-switch'));
+    await updateDoc(settings, {'parent.messageboard': true});
+    await review(admin, 'board-peer', 'seat-30', 'revoked');
+    await denied(getDocFromServer(shared(peer, 'board-anonymous')));
+    await denied(updateDoc(response(peer, 'board-anonymous', 'remaining-reply'), {body:'After revocation'}));
+
+    await remove(author, 'board-author', 'board-anonymous');
+    assert.equal((await getDocFromServer(shared(author, 'board-anonymous'))).exists(), false);
+    await denied(getDocFromServer(response(admin, 'board-anonymous', 'remaining-reply')));
+    assert.equal((await getDocFromServer(archive(admin, 'board-anonymous'))).data().original.body, 'Edited');
+    assert.equal((await getDocFromServer(archivedReply(admin, 'board-anonymous', 'peer-reply'))).data().original.body, 'Edited reply');
+    await denied(getDocFromServer(archive(author, 'board-anonymous')));
+    await denied(getDocFromServer(archivedReply(author, 'board-anonymous', 'peer-reply')));
+    await denied(deleteDoc(archive(admin, 'board-anonymous')));
+    await denied(deleteDoc(archivedReply(admin, 'board-anonymous', 'peer-reply')));
+    await denied(deleteDoc(response(admin, 'board-anonymous', 'remaining-reply')));
+    const first = Timestamp.fromMillis(0);
+    for (const name of ['replies', 'boardDeletedReplies']) {
+      const records = query(collectionGroup(admin, name), where('createdAt', '>=', first));
+      assert.ok((await getDocsFromServer(records)).size > 0);
+      await denied(getDocsFromServer(query(collectionGroup(author, name), where('createdAt', '>=', first))));
+    }
+
+    const expired = new Date(Date.now() - 220 * 864e5);
+    await seed('boardDeletedPosts/board-anonymous', {deletedAt:expired});
+    await seed('posts/board-anonymous/boardDeletedReplies/peer-reply', {deletedAt:expired});
+    await denied(deleteDoc(archive(author, 'board-anonymous')));
+    await deleteDoc(archivedReply(admin, 'board-anonymous', 'peer-reply'));
+    const purge = writeBatch(admin);
+    purge.delete(response(admin, 'board-anonymous', 'remaining-reply'));
+    purge.delete(responseAccount(admin, 'board-anonymous', 'remaining-reply'));
+    await purge.commit();
+    await deleteDoc(archive(admin, 'board-anonymous'));
+    assert.equal((await getDocFromServer(archive(admin, 'board-anonymous'))).exists(), false);
+    await denied(publish(author, 'board-author', 'board-anonymous'));
   } finally {
     await Promise.all(apps.splice(0).map(deleteApp));
   }
