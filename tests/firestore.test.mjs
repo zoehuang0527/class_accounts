@@ -186,6 +186,35 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await denied(setDoc(progress, scoreData));
     assert.equal((await getDocFromServer(doc(admin, 'scoreManualItems', 'teacher'))).exists(), true);
   } finally {
-    await Promise.all(apps.map(deleteApp));
+    await Promise.all(apps.splice(0).map(deleteApp));
+  }
+});
+
+
+test('attendance drafts require the central admin and a named student with a valid leave type', async () => {
+  try {
+    await seed('admins/roll@example.test', {});
+    await seed('admins/other-roll@example.test', {});
+    await seed('students/seat-36', {name: 'Named student', seat: '36'});
+    const teacher = user('roll');
+    const other = user('other-roll');
+    const parent = user('non-admin');
+    const path = ['users', 'roll', 'days', '2026-12-11', 'attendance', 'seat-36'];
+    const leave = {name: 'Named student', seat: '36', status: 'leave', leaveType: '病'};
+    const day = doc(teacher, ...path.slice(0, 4));
+    const firstMark = writeBatch(teacher);
+    firstMark.set(day, {students: {'seat-36': {name: leave.name, seat: leave.seat}}});
+    firstMark.set(doc(teacher, ...path), leave);
+    await firstMark.commit();
+    await denied(getDocFromServer(doc(other, ...path)));
+    await denied(getDocFromServer(doc(parent, ...path)));
+    await denied(setDoc(doc(parent, ...path), leave));
+    await denied(setDoc(doc(teacher, ...path), {...leave, leaveType: ''}));
+    await denied(setDoc(doc(teacher, ...path), {...leave, seat: '35'}));
+    await setDoc(doc(teacher, ...path), {...leave, status: 'present', leaveType: '',
+      bulkId: '1c51c6a7-8f8f-47ad-ace9-c86d81d73bc5'});
+    await setDoc(doc(teacher, ...path), leave);
+  } finally {
+    await Promise.all(apps.splice(0).map(deleteApp));
   }
 });

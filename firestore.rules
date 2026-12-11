@@ -469,9 +469,33 @@ service cloud.firestore {
     }
 
     match /users/{uid}/days/{day} {
-      allow read, write: if admin() && uid == request.auth.uid;
+      function attendanceOwner() {
+        return admin() && uid == request.auth.uid;
+      }
+
+      function datedAttendance() {
+        return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      }
+
+      allow read: if attendanceOwner();
+      allow create, update: if attendanceOwner() && datedAttendance() &&
+        request.resource.data.keys().hasOnly(['students']) &&
+        request.resource.data.students is map;
+
       match /attendance/{studentId} {
-        allow read, write: if admin() && uid == request.auth.uid;
+        function validAttendance(data) {
+          let student = get(rosterPath(studentId)).data;
+          return data.keys().hasOnly(['status', 'leaveType', 'seat', 'name', 'bulkId']) &&
+            student.name.size() > 0 && student.name == data.name && student.seat == data.seat &&
+            data.status in ['present', 'late', 'leave', 'unknown'] &&
+            (data.status == 'leave' ? data.leaveType in ['病', '事', '公', '喪'] : data.leaveType == '') &&
+            (!('bulkId' in data) || (data.status == 'present' &&
+              data.bulkId is string && data.bulkId.matches('^[0-9a-f-]{36}$')));
+        }
+
+        allow read: if attendanceOwner();
+        allow create, update: if attendanceOwner() && datedAttendance() &&
+          validAttendance(request.resource.data);
       }
     }
 

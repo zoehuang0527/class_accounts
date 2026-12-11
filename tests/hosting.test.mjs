@@ -20,6 +20,12 @@ test('the locked build keeps eight routes and the original role deployment entry
     assert.ok(index.includes('data-platform="' + platform + '"'));
     assert.ok(index.includes('src="/platform-entry.js"'));
   }
+  const attendanceRoot = '.firebase/class-accounts-hosting/platforms/attendance/';
+  const attendanceStorage = readFileSync(attendanceRoot + 'storage.js', 'utf8');
+  assert.match(attendanceStorage, /export async function openStorage/);
+  assert.ok(attendanceStorage.includes("collection(db, 'students')"));
+  assert.ok(!attendanceStorage.includes('signInWithEmailAndPassword'));
+  assert.ok(readFileSync(attendanceRoot + 'firebase-config.js', 'utf8').includes('/__/firebase/init.json'));
   const score = readFileSync('.firebase/class-accounts-hosting/platforms/score/firebase.js', 'utf8');
   assert.ok(score.includes('stableGradeChanges'));
   const active = new Set(['2', '5', '8']);

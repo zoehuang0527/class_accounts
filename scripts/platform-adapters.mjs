@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { adaptAttendance, adaptAward, adaptGrades, adaptRoles, adaptChart } from './student-platform-adapters.mjs';
+import { adaptAward, adaptGrades, adaptRoles, adaptChart } from './student-platform-adapters.mjs';
 
 function edit(root, file, transform) {
   const path = resolve(root, file);
@@ -44,9 +44,6 @@ export function adaptPlatform(root, platform) {
       "const response = await fetch('/__/firebase/init.json');\n" +
       "if (!response.ok) throw new Error('Firebase config unavailable');\n" +
       "export const firebaseConfig = await response.json();\n");
-    edit(root, 'storage.js', source => replace(source,
-      'signIn(email, password) { return authApi.signInWithEmailAndPassword(auth, email, password); }',
-      "signIn() { location.assign('/'); }"));
   }
   if (platform === 'award') {
     edit(root, 'store.js', source => replace(source, 'login: (email, password) => authSdk.signInWithEmailAndPassword(auth, email, password)',
@@ -67,7 +64,6 @@ export function adaptPlatform(root, platform) {
   }
   const editors = {edit, replace};
   if (platform === 'score' || platform === 'homework') adaptGrades(root, platform, editors);
-  if (platform === 'attendance') adaptAttendance(root, editors);
   if (platform === 'award') adaptAward(root, editors);
   if (platform === 'chart') adaptChart(root, editors);
   for (const file of readdirSync(root, {recursive: true}).filter(file => /\.m?js$/.test(file))) {

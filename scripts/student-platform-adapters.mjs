@@ -104,20 +104,6 @@ export function adaptGrades(root, platform, {edit, replace}) {
   });
 }
 
-export function adaptAttendance(root, {edit, replace}) {
-  edit(root, 'storage.js', source => {
-    source = replace(source, "const studentRef = (uid, seat) => doc(db, 'users', uid, 'students', String(seat));",
-      "const studentRef = id => doc(db, 'students', id);");
-    source = replace(source, "onSnapshot(collection(db, 'users', uid, 'students'), snapshot => {\n        callback(snapshot.docs.map(entry => entry.data()));",
-      "onSnapshot(collection(db, 'students'), snapshot => {\n        callback(snapshot.docs.flatMap(entry => entry.data().name ? [{id: entry.id, name: entry.data().name, seat: Number(entry.data().seat)}] : []));");
-    source = replace(source, /    async addStudent\(uid, student\) \{[\s\S]*?    saveAttendance,/, `    async addStudent() { location.assign('/#student-roster'); },
-    async removeStudent() { location.assign('/#student-roster'); },
-    saveAttendance,`);
-    source = replace(source, 'transaction.get(studentRef(uid, student.seat))', 'transaction.get(studentRef(student.id))');
-    return replace(source, 'active?.id !== student.id', '!active?.name');
-  });
-}
-
 export function adaptAward(root, {edit, replace}) {
   edit(root, 'store.js', source => {
     source = "import { legacySeat } from '/student-links.js';\n" + source;
