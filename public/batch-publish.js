@@ -1,4 +1,11 @@
-export function mountBatchPublisher(section, features, preview, publish, dateLabel) {
+export function publicationStatus(draft, published) {
+  if (draft?.trim() && draft.trim() !== published?.trim()) {
+    return { label: published?.trim() ? '已修改，待發布' : '待發布', pending: true };
+  }
+  return { label: published?.trim() ? '已發布' : '尚未有紀錄', pending: false };
+}
+
+export function mountBatchPublisher(section, features, preview, publish, dateLabel, onPublished) {
   const host = document.createElement('section');
   host.className = 'batch-publish';
   host.innerHTML = '<h2 class="section-title">批次發布個人紀錄</h2>' +
@@ -21,13 +28,16 @@ export function mountBatchPublisher(section, features, preview, publish, dateLab
     list.replaceChildren();
     for (const item of rows) {
       const {student, published, draft, error} = item;
-      const changed = Boolean(draft && draft !== published?.text);
+      const state = publicationStatus(draft, published?.text);
       const line = document.createElement('details');
       const summary = document.createElement('summary');
-      summary.textContent = student.seat + ' 號 · ' + student.name +
-        (changed ? ' · 有更新' : draft ? ' · 與已發布相同' : ' · 沒有平台資料');
+      summary.textContent = student.seat + ' 號 · ' + student.name + ' ';
+      const badge = document.createElement('span');
+      badge.className = state.pending ? 'publication-badge publication-pending' : 'publication-badge';
+      badge.textContent = state.label;
+      summary.append(badge);
       line.append(summary);
-      if (changed) {
+      if (state.pending) {
         const label = document.createElement('label');
         const check = document.createElement('input');
         check.type = 'checkbox';
@@ -38,7 +48,7 @@ export function mountBatchPublisher(section, features, preview, publish, dateLab
       }
       for (const [label, text] of [
         ['已發布 ' + (dateLabel(published?.updatedAt) || ''), published?.text || '尚未發布'],
-        ['待發布草稿', draft || '沒有平台資料'],
+        ['平台草稿', draft || '沒有平台資料'],
       ]) {
         const heading = document.createElement('h3');
         heading.textContent = label.trim();
@@ -55,8 +65,12 @@ export function mountBatchPublisher(section, features, preview, publish, dateLab
       }
       list.append(line);
     }
-    publishButton.hidden = !rows.some(row => row.draft && row.draft !== row.published?.text);
+    publishButton.hidden = pendingCount() === 0;
     updateButton();
+  }
+
+  function pendingCount() {
+    return rows.filter(row => publicationStatus(row.draft, row.published?.text).pending).length;
   }
 
   function updateButton() {
@@ -83,7 +97,7 @@ export function mountBatchPublisher(section, features, preview, publish, dateLab
       if (request !== version || !host.isConnected) return;
       rows = result;
       showRows();
-      status.textContent = rows.length ? '共 ' + rows.length + ' 位學生，請展開核對後勾選。' : '目前沒有可預覽的學生。';
+      status.textContent = rows.length ? '共 ' + rows.length + ' 位學生，' + pendingCount() + ' 筆待發布。' : '目前沒有可預覽的學生。';
     } catch {
       if (request === version) status.textContent = '無法讀取批次預覽，請再試一次。';
     } finally {
@@ -106,9 +120,13 @@ export function mountBatchPublisher(section, features, preview, publish, dateLab
         row.checked = false;
         row.error = byId.get(row.student.id)?.error;
         if (row.error) failures++;
-        else row.published = {text: row.draft, updatedAt: Date.now()};
+        else {
+          row.published = {text: row.draft, updatedAt: Date.now()};
+          onPublished(module.value, row.student.id, row.draft);
+        }
       }
       status.textContent = '已發布 ' + (selected.length - failures) + ' 筆。' +
+        (pendingCount() ? '還有 ' + pendingCount() + ' 筆待發布。' : '') +
         (failures ? '有 ' + failures + ' 筆待重新核對。' : '');
       showRows();
     } catch {

@@ -5,6 +5,15 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { platformPath, portalPath } from '../public/platforms.js';
+import { publicationStatus } from '../public/batch-publish.js';
+
+test('publication status distinguishes new, revised, unchanged and missing drafts', () => {
+  assert.deepEqual(publicationStatus('12/11 · 出席', ''), {label: '待發布', pending: true});
+  assert.deepEqual(publicationStatus('12/11 · 遲到', '12/11 · 出席'), {label: '已修改，待發布', pending: true});
+  assert.deepEqual(publicationStatus('12/11 · 遲到 ', '12/11 · 遲到'), {label: '已發布', pending: false});
+  assert.deepEqual(publicationStatus('', '12/11 · 出席'), {label: '已發布', pending: false});
+  assert.deepEqual(publicationStatus('', ''), {label: '尚未有紀錄', pending: false});
+});
 
 test('the locked build keeps eight routes and the original role deployment entry', async () => {
   execFileSync(process.execPath, ['scripts/build-hosting.mjs'], {stdio: 'inherit'});

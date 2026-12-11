@@ -64,6 +64,8 @@ th:not(:first-child), td:not(:first-child) { text-align: center; }
 .review-filters { margin-bottom: 12px; }
 .batch-publish details { border-bottom: 1px solid var(--line); padding: 10px 0; }
 .batch-publish summary { cursor: pointer; font-weight: 650; }
+.publication-badge { display: inline-block; padding: 2px 8px; border-radius: 8px; color: #244661; background: #e4f2f7; font-size: .85rem; }
+.publication-pending { color: #754711; background: #fff0d6; }
 .batch-publish details label { display: flex; align-items: center; margin-block: 10px; }
 #archives summary { cursor: pointer; font-weight: 700; }
 #archives details > :not(summary) { margin-inline-start: 18px; }

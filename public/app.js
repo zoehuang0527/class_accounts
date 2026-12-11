@@ -1,5 +1,5 @@
 import { platformPath } from './platforms.js';
-import { mountBatchPublisher } from './batch-publish.js';
+import { mountBatchPublisher, publicationStatus } from './batch-publish.js';
 
 const features = [
   ['contact', '聯絡簿', '查看班級通知與聯絡事項。', '週五請帶閱讀紀錄本。'],
@@ -323,6 +323,11 @@ function renderManagement(state) {
   }
 }
 
+function demoPlatformDraft(studentId, feature) {
+  const example = initialDemo.records[studentId]?.[feature];
+  return example ? example + '\n示範更新' : '';
+}
+
 function renderRecords(state) {
   if (!$('record-form')) {
     $('management').insertAdjacentHTML('beforeend',
@@ -419,9 +424,20 @@ function renderRecords(state) {
     const form = $('record-form');
     const {student, feature, text, save, remove, draft} = form.elements;
     const status = $('record-status');
+    let publishedText = '';
+    let platformDraft = '';
+
+    function showPublicationStatus() {
+      const edited = text.value.trim() !== publishedText.trim() ? text.value : '';
+      status.textContent = publicationStatus(edited || platformDraft, publishedText).label;
+    }
+
     async function loadRecord() {
       const request = ++recordLoad;
       const id = student.value;
+      const key = feature.value;
+      const source = current().roster[id];
+      publishedText = platformDraft = '';
       form.dataset.archive = current().roster[id]?.archiveId || '';
       text.value = '';
       text.disabled = save.disabled = true;
@@ -430,18 +446,31 @@ function renderRecords(state) {
       status.textContent = id ? '載入紀錄中…' : '';
       if (!id) return;
       try {
-        const value = demoMode ? demo.records[id]?.[feature.value] || '' : await backend.readRecord(id, feature.value);
+        const value = demoMode ? demo.records[id]?.[key] || '' : await backend.readRecord(id, key);
         if (request !== recordLoad || !form.isConnected) return;
-        text.value = value;
-        status.textContent = value ? '已發布' : '尚未發布';
+        publishedText = text.value = value;
         text.disabled = save.disabled = false;
         remove.hidden = !value;
         draft.hidden = demoMode;
-      } catch (error) {
+        showPublicationStatus();
+      } catch {
         if (request === recordLoad && form.isConnected) status.textContent = '無法載入，請重新選擇學生。';
+        return;
+      }
+      if (key !== 'attendance' || !source) return;
+      try {
+        const value = demoMode ? demoPlatformDraft(id, key) : await backend.readDraft(key, {...source, id});
+        if (request !== recordLoad || !form.isConnected) return;
+        platformDraft = value || '';
+        showPublicationStatus();
+      } catch {
+        if (request === recordLoad && form.isConnected && text.value === publishedText) {
+          status.textContent = '無法比對平台草稿，請重新選擇學生。';
+        }
       }
     }
     student.onchange = feature.onchange = loadRecord;
+    text.oninput = showPublicationStatus;
     draft.onclick = () => {
       const request = recordLoad;
       const source = current().roster[student.value];
@@ -451,8 +480,8 @@ function renderRecords(state) {
         if (request !== recordLoad || !form.isConnected) return;
         if (!value) { status.textContent = '平台沒有可帶入的個人資料。'; return; }
         if (text.value && !window.confirm('以平台草稿取代目前編輯欄內容？已發布紀錄會保留到你按下儲存。')) return;
-        text.value = value;
-        status.textContent = '已帶入草稿。請核對後儲存發布。';
+        platformDraft = text.value = value;
+        showPublicationStatus();
       });
     };
     form.onsubmit = event => {
@@ -486,7 +515,7 @@ function renderRecords(state) {
       if (!demoMode) return backend.previewBatch(feature, students);
       return students.map(student => {
         const text = demo.records[student.id]?.[feature];
-        return {student, draft: text ? text + '\n示範更新' : '',
+        return {student, draft: demoPlatformDraft(student.id, feature),
           published: text ? {text, updatedAt: demo.publishedAt?.[student.id]?.[feature]} : null};
       });
     }, async (feature, rows) => {
@@ -501,7 +530,13 @@ function renderRecords(state) {
       });
       saveDemo();
       return results;
-    }, dateLabel);
+    }, dateLabel, (key, id, value) => {
+      if (student.value !== id || feature.value !== key || text.disabled) return;
+      if (text.value === publishedText) text.value = value;
+      publishedText = platformDraft = value;
+      remove.hidden = false;
+      showPublicationStatus();
+    });
   }
   const rosterForm = $('roster-form');
   const seats = rosterForm.elements.seat;
