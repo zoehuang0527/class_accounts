@@ -56,3 +56,31 @@ test('the locked build keeps eight routes and the original role deployment entry
     execFileSync(process.execPath, ['--check', join(output, file)]);
   }
 });
+
+test('the central award build includes the current ledger and uses stable IDs for drafts', async () => {
+  const output = '.firebase/class-accounts-hosting';
+  const award = output + '/platforms/award';
+  assert.match(readFileSync(award + '/store.js', 'utf8'), /data-platform="award"/);
+  assert.match(readFileSync(award + '/app.js', 'utf8'), /location\.replace\('\/\?platform=award'\)/);
+  assert.match(readFileSync(award + '/index.html', 'utf8'), /匯出 CSV/);
+  const {personalDrafts} = await import(pathToFileURL(resolve(output, 'platform-records.js')));
+  const snapshot = (id, data) => ({id, data:() => data});
+  const pupil = {id:'seat-1', seat:'1', name:'原學生'};
+  const newer = {id:'student-successor123456', seat:'1', name:'原學生'};
+  const appRoster = {active:{'seat-1':{name:'原學生', seat:1}}, archived:{}};
+  const base = [snapshot('seat-1', {name:'原學生', seat:1, points:6})];
+  const journal = [
+    snapshot('event', {version:2, delta:2, participants:{'seat-1':{name:'原學生', seat:1}},
+      createdAt:{toMillis:() => 10}})
+  ];
+  const sdk = {
+    collection: (_, ...path) => path.at(-1),
+    doc: (_, ...path) => path.at(-1),
+    query: value => value,
+    orderBy: () => {},
+    getDocsFromServer: async name => ({docs:name === 'students' ? base : journal}),
+    getDocFromServer: async () => snapshot('roster', appRoster),
+  };
+  assert.deepEqual(await personalDrafts(sdk, {}, 'teacher', 'award', [pupil]), {'seat-1':'目前點數：8 點'});
+  assert.deepEqual(await personalDrafts(sdk, {}, 'teacher', 'award', [newer]), {'student-successor123456':''});
+});

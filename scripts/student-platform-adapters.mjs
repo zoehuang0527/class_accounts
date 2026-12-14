@@ -104,66 +104,6 @@ export function adaptGrades(root, platform, {edit, replace}) {
   });
 }
 
-export function adaptAward(root, {edit, replace}) {
-  edit(root, 'store.js', source => {
-    source = "import { legacySeat } from '/student-links.js';\n" + source;
-    source = replace(source, "const adjustments = sdk.collection(db, 'classrooms', uid, 'adjustments');",
-      `const adjustments = sdk.collection(db, 'classrooms', uid, 'adjustments');
-  let roster = [];
-  let balances;
-  function balanceFor(student, balances) {
-    const current = balances.find(item => item.id === student.id);
-    if (current) return current;
-    const old = legacySeat(student);
-    const candidates = old ? balances.filter(item => !item.archived && String(item.seat) === old &&
-      item.name === student.name && !item.id.startsWith('student-') && !item.id.startsWith('seat-')) : [];
-    return candidates.length === 1 ? candidates[0] : {points: 0};
-  }`);
-    source = replace(source, /      const stopStudents = sdk.onSnapshot\([\s\S]*?      const stopHistory/, `      const publish = () => {
-        if (!balances) return;
-        onStudents(roster.map(student => ({...balanceFor(student, balances), ...student, archived: false})));
-      };
-      const stopRoster = sdk.onSnapshot(sdk.collection(db, 'students'), snap => {
-        roster = snap.docs.flatMap(doc => doc.data().name ? [{...doc.data(), id: doc.id, seat: Number(doc.data().seat)}] : []);
-        publish();
-      }, onError);
-      const stopStudents = sdk.onSnapshot(students, snap => {
-        balances = snap.docs.map(doc => ({...doc.data(), id: doc.id}));
-        publish();
-      }, onError);
-      const stopHistory`);
-    source = replace(source, 'stopStudents();', 'stopRoster();\n        stopStudents();');
-    source = replace(source, /    add\(name, seat\) \{[\s\S]*?    adjust\(ids, delta, reason\) \{/, `    async add() { location.assign('/#student-roster'); },
-    async archive() { location.assign('/#student-roster'); },
-    setPet(id, petId) {
-      return sdk.runTransaction(db, async transaction => {
-        const ref = sdk.doc(students, id);
-        const existing = (await transaction.get(ref)).data();
-        const profile = (await transaction.get(sdk.doc(db, 'students', id))).data();
-        if (!profile?.name) throw new Error('這位學生已封存。');
-        const base = existing || balanceFor({...profile, id}, balances || []);
-        transaction.set(ref, {name: profile.name, seat: Number(profile.seat), points: base.points,
-          archived: false, pet: petById(petId).id});
-      });
-    },
-    adjust(ids, delta, reason) {`);
-    source = replace(source, /        const participants = snapshots.map[\s\S]*?        transaction.set\(adjustment,/, `        const profiles = await Promise.all(ids.map(id => transaction.get(sdk.doc(db, 'students', id))));
-        const participants = profiles.map((profile, index) => {
-          const data = profile.data();
-          if (!data?.name) return null;
-          const student = {...data, id: profile.id, seat: Number(data.seat)};
-          return {...(snapshots[index].data() || balanceFor(student, balances || [])), ...student, archived: false};
-        });
-        validateAdjustment(participants, delta);
-        studentRefs.forEach((ref, index) => {
-          const {name, seat, points, pet} = participants[index];
-          transaction.set(ref, {name, seat, points: points + delta, archived: false, ...(pet ? {pet} : {})});
-        });
-        transaction.set(adjustment,`);
-    return source;
-  });
-}
-
 export function adaptRoles(root, {edit, replace}) {
   edit(root, 'firebase.js', source => {
     source = "import {readSeat} from '/student-links.js';\nimport {connect} from '/firebase-preview.js';\n" + source;

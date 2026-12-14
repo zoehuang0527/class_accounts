@@ -431,3 +431,42 @@ test('past attendance can only change with an immutable, matching audit entry', 
     await Promise.all(apps.splice(0).map(deleteApp));
   }
 });
+
+test('award ledger is administered through central Google accounts', async () => {
+  try {
+    await seed('admins/award-admin@example.test', {});
+    await seed('admins/award-other-admin@example.test', {});
+    const admin = user('award-admin');
+    const visitor = user('award-visitor');
+    const other = user('award-other-admin');
+    const room = ['classrooms', 'award-admin'];
+    const roster = db => doc(db, ...room, 'settings', 'roster');
+    const records = db => collection(db, ...room, 'adjustments');
+    const growth = db => doc(db, ...room, 'settings', 'growth');
+    const student = {name:'獎勵測試學生', seat:1};
+    const active = {'seat-1':student};
+    await denied(setDoc(roster(visitor), {active, archived:{}}));
+    await setDoc(roster(admin), {active, archived:{}});
+    await denied(getDocFromServer(roster(visitor)));
+    await denied(getDocFromServer(roster(other)));
+    await setDoc(growth(admin), {juvenile:10, adult:20, guardian:30, regress:false});
+    await denied(getDocFromServer(growth(visitor)));
+    const original = 'd888bbbb-2222-4333-8444-000099998888';
+    const ref = doc(records(admin), original);
+    const event = {version:2, delta:5, reason:'團隊合作', participants:active, createdAt:serverTimestamp()};
+    await denied(setDoc(doc(records(visitor), original), event));
+    await denied(setDoc(doc(records(other), original), event));
+    await denied(setDoc(doc(records(admin), original), {...event, participants:{'seat-2':student}}));
+    await setDoc(ref, event);
+    await denied(updateDoc(ref, {delta:7}));
+    await denied(deleteDoc(ref));
+    await denied(getDocFromServer(doc(records(visitor), original)));
+    await denied(setDoc(doc(admin, ...room, 'students', 'seat-1'), {...student, points:500}));
+    const undo = doc(records(admin), 'undo-' + original);
+    await denied(setDoc(undo, {...event, undoOf:original, delta:-10}));
+    await setDoc(undo, {...event, undoOf:original, delta:-5});
+    await denied(setDoc(undo, {...event, undoOf:original, delta:-5}));
+  } finally {
+    await Promise.all(apps.splice(0).map(deleteApp));
+  }
+});

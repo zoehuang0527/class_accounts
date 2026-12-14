@@ -567,8 +567,89 @@ service cloud.firestore {
       allow read, write: if admin() && uid == request.auth.uid;
     }
 
-    match /classrooms/{uid}/{collection}/{id} {
-      allow read, write: if collection in ['students', 'adjustments'] && admin() && uid == request.auth.uid;
+    function awardOwner(uid) {
+      return admin() && uid == request.auth.uid;
+    }
+
+    function awardFields(data, keys) {
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+
+    // The previous balance is a read-only starting point for the ledger.
+    match /classrooms/{uid}/students/{studentId} {
+      allow read: if awardOwner(uid);
+    }
+
+    match /classrooms/{uid}/settings/roster {
+      function validRoster() {
+        let roster = request.resource.data;
+        return awardFields(roster, ['active', 'archived'])
+          && roster.active is map && roster.active.size() <= 999
+          && roster.archived is map
+          && !roster.active.keys().hasAny(roster.archived.keys());
+      }
+
+      allow read: if awardOwner(uid);
+      allow create: if awardOwner(uid) && validRoster();
+      allow update: if awardOwner(uid) && validRoster()
+        && request.resource.data.active.keys().concat(request.resource.data.archived.keys())
+          .hasAll(resource.data.active.keys().concat(resource.data.archived.keys()));
+    }
+
+    match /classrooms/{uid}/settings/growth {
+      function validGrowth() {
+        let data = request.resource.data;
+        return awardFields(data, ['juvenile', 'adult', 'guardian', 'regress'])
+          && data.juvenile is int && data.adult is int && data.guardian is int
+          && data.juvenile > 0 && data.juvenile < data.adult && data.adult < data.guardian
+          && data.guardian <= 1000000000 && data.regress is bool;
+      }
+      allow read: if awardOwner(uid);
+      allow create, update: if awardOwner(uid) && validGrowth();
+    }
+
+    match /classrooms/{uid}/adjustments/{adjustmentId} {
+      function eventFields() {
+        return ['version', 'delta', 'reason', 'createdAt'];
+      }
+
+      function validEvent() {
+        let data = request.resource.data;
+        return data.version == 2 && data.createdAt == request.time
+          && data.delta is int && data.delta != 0 && data.delta >= -999 && data.delta <= 999
+          && data.reason is string && data.reason.size() > 0 && data.reason.size() <= 120;
+      }
+
+      function regularAdjustment() {
+        let data = request.resource.data;
+        let active = get(/databases/$(database)/documents/classrooms/$(uid)/settings/roster).data.active;
+        return adjustmentId.matches('[0-9a-f-]{36}')
+          && awardFields(data, eventFields().concat(['participants']))
+          && data.participants is map && data.participants.size() > 0 && data.participants.size() <= 100
+          && data.participants.keys().hasOnly(active.keys())
+          && active.diff(data.participants).changedKeys().size() == 0;
+      }
+
+      function matchesOriginal(data, original) {
+        return !('undoOf' in original) && data.delta == -original.delta && data.reason == original.reason
+          && (('participants' in original
+            && awardFields(data, eventFields().concat(['undoOf', 'participants']))
+            && data.participants == original.participants)
+          || ('students' in original
+            && awardFields(data, eventFields().concat(['undoOf', 'students']))
+            && data.students == original.students));
+      }
+
+      function reversal() {
+        let data = request.resource.data;
+        return data.undoOf is string && data.undoOf.matches('[0-9A-Za-z_-]{1,120}')
+          && adjustmentId == 'undo-' + data.undoOf
+          && matchesOriginal(data, get(/databases/$(database)/documents/classrooms/$(uid)/adjustments/$(data.undoOf)).data);
+      }
+
+      allow read: if awardOwner(uid);
+      allow create: if awardOwner(uid) && validEvent()
+        && ('undoOf' in request.resource.data ? reversal() : regularAdjustment());
     }
 
     match /classShared/chart {

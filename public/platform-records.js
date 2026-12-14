@@ -13,14 +13,31 @@ export async function personalDrafts(store, db, uid, feature, students) {
     ({...doc.data(), sourceStudentId: doc.data().id, id: doc.id}));
   const lines = new Map(students.map(student => [student.id, []]));
   if (feature === 'award') {
-    const balances = await entries('classrooms', uid, 'students');
-    const byId = new Map(balances.map(item => [item.id, item]));
+    const { classroomSnapshot, rosterFromStudents } = await import('./platforms/award/classroom.js');
+    const path = ['classrooms', uid];
+    const [balances, journal, roster] = await Promise.all([
+      entries(...path, 'students'),
+      store.getDocsFromServer(store.query(store.collection(db, ...path, 'adjustments'), store.orderBy('createdAt', 'desc'))),
+      store.getDocFromServer(store.doc(db, ...path, 'settings', 'roster')),
+    ]);
+    const baseById = new Map(balances.map(item => [item.id, item.points]));
+    // Old deployments could save an award under an independent ID. Only match
+    // an unambiguous original seat and name, never a successor in a reused seat.
     for (const student of students) {
-      const legacy = legacySeat(student);
-      const candidates = legacy ? balances.filter(item => !item.archived && String(item.seat) === legacy &&
+      if (baseById.has(student.id)) continue;
+      const seat = legacySeat(student);
+      const candidates = seat ? balances.filter(item => !item.archived && String(item.seat) === seat &&
         item.name === student.name && !item.id.startsWith('student-') && !item.id.startsWith('seat-')) : [];
-      const value = byId.get(student.id) || (candidates.length === 1 ? candidates[0] : undefined);
-      if (Number.isInteger(value?.points)) lines.get(student.id).push('目前點數：' + value.points + ' 點');
+      if (candidates.length === 1) baseById.set(student.id, candidates[0].points);
+    }
+    const records = journal.docs.map(doc => {
+      const entry = doc.data();
+      return {...entry, id:doc.id, createdAt:entry.createdAt.toMillis()};
+    });
+    const current = roster.data() ?? rosterFromStudents(students.filter(student => baseById.has(student.id)));
+    const snapshot = classroomSnapshot(current, baseById, records, {regress:true});
+    for (const student of snapshot.students) {
+      if (lines.has(student.id)) lines.get(student.id).push('目前點數：' + student.points + ' 點');
     }
   } else if (feature === 'attendance') {
     const [days, roster] = await Promise.all([entries('users', uid, 'days'), entries('users', uid, 'students')]);
