@@ -201,7 +201,8 @@ test('attendance drafts require the central admin and a named student with a val
     const teacher = user('roll');
     const other = user('other-roll');
     const parent = user('non-admin');
-    const path = ['users', 'roll', 'days', '2026-12-11', 'attendance', 'seat-36'];
+    const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Taipei', dateStyle: 'short'}).format(new Date());
+    const path = ['users', 'roll', 'days', today, 'attendance', 'seat-36'];
     const leave = {name: 'Named student', seat: '36', status: 'leave', leaveType: '病'};
     const day = doc(teacher, ...path.slice(0, 4));
     const firstMark = writeBatch(teacher);
@@ -367,6 +368,65 @@ test('central accounts enforce messageboard membership, privacy and ownership on
     await deleteDoc(archive(admin, 'board-anonymous'));
     assert.equal((await getDocFromServer(archive(admin, 'board-anonymous'))).exists(), false);
     await denied(publish(author, 'board-author', 'board-anonymous'));
+  } finally {
+    await Promise.all(apps.splice(0).map(deleteApp));
+  }
+});
+
+
+test('past attendance can only change with an immutable, matching audit entry', async () => {
+  try {
+    await seed('admins/history@example.test', {});
+    await seed('admins/other-history@example.test', {});
+    await seed('students/seat-34', {name: 'Current student', seat: '34'});
+    const admin = user('history');
+    const other = user('other-history');
+    const parent = user('history-parent');
+    const dated = ['users', 'history', 'days', '2020-11-18'];
+    const path = [...dated, 'attendance', 'seat-34'];
+    const auditPath = id => [...dated, 'attendanceChanges', id];
+    const details = {name: 'Current student', seat: '34'};
+    const present = {status: 'present', leaveType: ''};
+    const leave = {status: 'leave', leaveType: '事'};
+    const entry = (before, after, extra) => ({...details, studentId: 'seat-34', before, after,
+      actorUid: 'history', actorEmail: 'history@example.test', at: serverTimestamp(), ...extra});
+    function correction(db, id, before, after, extra) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, ...path), {...details, ...after, historyChangeId: id});
+      batch.set(doc(db, ...auditPath(id)), entry(before, after, extra));
+      return batch.commit();
+    }
+    await setDoc(doc(admin, ...dated), {students: {}});
+    await denied(setDoc(doc(admin, ...path), {...details, ...present}));
+    await denied(setDoc(doc(admin, ...path), {...details, ...present, historyChangeId: 'missing-audit'}));
+    await denied(setDoc(doc(admin, ...auditPath('missing-record')), entry(null, present)));
+    await denied(correction(admin, 'wrong-actor', null, present, {actorEmail: 'other-history@example.test'}));
+    await correction(admin, 'backfill', null, present);
+    await denied(correction(admin, 'wrong-before', null, leave));
+    await denied(correction(admin, 'no-change', present, present));
+    await denied(correction(admin, 'no-leave-type', present, {status:'leave', leaveType:''}));
+    await seed('students/seat-34', {name: '', seat: '34'});
+    await correction(admin, 'correction', present, leave);
+    const audit = (await getDocFromServer(doc(admin, ...auditPath('correction')))).data();
+    assert.deepEqual(audit.before, present);
+    assert.deepEqual(audit.after, leave);
+    assert.equal(audit.actorEmail, 'history@example.test');
+    assert.ok(audit.at instanceof Timestamp);
+    await denied(getDocFromServer(doc(parent, ...auditPath('correction'))));
+    await denied(getDocFromServer(doc(other, ...auditPath('correction'))));
+    await denied(updateDoc(doc(admin, ...auditPath('correction')), {actorUid: 'other-history'}));
+    await denied(deleteDoc(doc(admin, ...auditPath('correction'))));
+
+    await seed('students/seat-35', {name: 'Newly named', seat: '35'});
+    const index = doc(admin, 'users', 'history', 'days', '2020-11-19');
+    const firstMark = doc(index, 'attendance', 'seat-35');
+    const auditRef = doc(index, 'attendanceChanges', 'first-mark');
+    const batch = writeBatch(admin);
+    batch.set(index, {students: {}});
+    batch.set(firstMark, {name: 'Newly named', seat: '35', ...present, historyChangeId: auditRef.id});
+    batch.set(auditRef, entry(null, present, {name: 'Newly named', seat: '35', studentId: 'seat-35'}));
+    await batch.commit();
+    assert.equal((await getDocFromServer(firstMark)).data().status, 'present');
   } finally {
     await Promise.all(apps.splice(0).map(deleteApp));
   }

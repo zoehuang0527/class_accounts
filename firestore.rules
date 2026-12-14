@@ -477,25 +477,89 @@ service cloud.firestore {
         return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
       }
 
+      function attendanceDate() {
+        let parts = day.split('-');
+        return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
+      }
+
+      function taipeiToday() {
+        return (request.time + duration.value(8, 'h')).date();
+      }
+
+      function dayPath() {
+        return /databases/$(database)/documents/users/$(uid)/days/$(day);
+      }
+
+      function attendancePath(studentId) {
+        return /databases/$(database)/documents/users/$(uid)/days/$(day)/attendance/$(studentId);
+      }
+
+      function changePath(changeId) {
+        return /databases/$(database)/documents/users/$(uid)/days/$(day)/attendanceChanges/$(changeId);
+      }
+
+      function matchesStudent(data, student) {
+        return student.name.size() > 0 && student.name == data.name && student.seat == data.seat;
+      }
+
+      function attendanceState(data) {
+        return {'status': data.status, 'leaveType': data.leaveType};
+      }
+
+      function validState(data) {
+        return data.status in ['present', 'late', 'leave', 'unknown'] &&
+          (data.status == 'leave' ? data.leaveType in ['病', '事', '公', '喪'] : data.leaveType == '');
+      }
+
       allow read: if attendanceOwner();
       allow create, update: if attendanceOwner() && datedAttendance() &&
-        request.resource.data.keys().hasOnly(['students']) &&
-        request.resource.data.students is map;
+        request.resource.data.keys().hasOnly(['students']) && request.resource.data.students is map &&
+        (attendanceDate() == taipeiToday() ||
+          (attendanceDate() < taipeiToday() && resource == null && request.resource.data.students.size() == 0));
 
       match /attendance/{studentId} {
         function validAttendance(data) {
-          let student = get(rosterPath(studentId)).data;
           return data.keys().hasOnly(['status', 'leaveType', 'seat', 'name', 'bulkId']) &&
-            student.name.size() > 0 && student.name == data.name && student.seat == data.seat &&
-            data.status in ['present', 'late', 'leave', 'unknown'] &&
-            (data.status == 'leave' ? data.leaveType in ['病', '事', '公', '喪'] : data.leaveType == '') &&
+            matchesStudent(data, get(rosterPath(studentId)).data) &&
             (!('bulkId' in data) || (data.status == 'present' &&
               data.bulkId is string && data.bulkId.matches('^[0-9a-f-]{36}$')));
         }
 
+        function historyStudentMatches(data) {
+          let roster = exists(dayPath()) ? get(dayPath()).data.students : {};
+          return resource != null ? matchesStudent(data, resource.data) :
+            (studentId in roster ? matchesStudent(data, roster[studentId]) :
+              (roster.size() == 0 && matchesStudent(data, get(rosterPath(studentId)).data)));
+        }
+
+        function validCorrection(data) {
+          let audit = changePath(data.historyChangeId);
+          return data.keys().hasOnly(['status', 'leaveType', 'seat', 'name', 'historyChangeId']) &&
+            historyStudentMatches(data) && existsAfter(dayPath()) &&
+            !exists(audit) && getAfter(audit).data.studentId == studentId;
+        }
+
         allow read: if attendanceOwner();
-        allow create, update: if attendanceOwner() && datedAttendance() &&
-          validAttendance(request.resource.data);
+        allow create, update: if attendanceOwner() && datedAttendance() && validState(request.resource.data) &&
+          (attendanceDate() == taipeiToday() ? validAttendance(request.resource.data) :
+            (attendanceDate() < taipeiToday() && validCorrection(request.resource.data)));
+      }
+
+      match /attendanceChanges/{changeId} {
+        function validChange(change) {
+          let record = attendancePath(change.studentId);
+          let before = exists(record) ? attendanceState(get(record).data) : null;
+          let after = getAfter(record).data;
+          return change.keys().hasOnly(['studentId', 'name', 'seat', 'before', 'after', 'actorUid', 'actorEmail', 'at']) &&
+            change.actorUid == request.auth.uid && change.actorEmail == request.auth.token.email &&
+            change.at == request.time && change.before == before &&
+            change.after == attendanceState(after) && change.before != change.after &&
+            change.name == after.name && change.seat == after.seat && after.historyChangeId == changeId;
+        }
+
+        allow read: if attendanceOwner();
+        allow create: if attendanceOwner() && datedAttendance() && attendanceDate() < taipeiToday() &&
+          validChange(request.resource.data);
       }
     }
 
