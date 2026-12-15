@@ -6,6 +6,27 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { platformPath, portalPath } from '../public/platforms.js';
 import { publicationStatus } from '../public/batch-publish.js';
+import { dateInTaipei, homepageEntries } from '../public/homepage.js';
+
+test('homepage uses Taipei dates and only shows upcoming items the account may view', () => {
+  const today = dateInTaipei(Date.parse('2026-12-14T16:00:00Z'));
+  assert.equal(today, '2026-12-15');
+  const entries = [
+    {category:'homework', title:'作業', eventDate:'2026-12-15', detail:'不顯示詳情'},
+    {category:'exam', title:'考試', eventDate:'2026-12-22'},
+    {category:'homework', title:'下週以後', eventDate:'2026-12-23'},
+    {category:'materials', title:'攜帶用品', eventDate:'2026-12-16'},
+    {category:'other', title:'本週公告', entryDate:'2026-12-08'},
+    {category:'other', title:'過期公告', entryDate:'2026-12-07'},
+  ];
+  assert.deepEqual(homepageEntries(entries, today, () => false), {upcoming:[], notices:[]});
+  const guest = homepageEntries(entries, today, id => id === 'contact');
+  assert.deepEqual(guest.upcoming.map(item => item.title), ['攜帶用品']);
+  assert.deepEqual(guest.notices.map(item => item.title), ['本週公告']);
+  const parent = homepageEntries(entries, today, () => true);
+  assert.deepEqual(parent.upcoming.map(item => item.title), ['作業', '攜帶用品', '考試']);
+  assert.equal(parent.upcoming[0].detail, undefined);
+});
 
 test('publication status distinguishes new, revised, unchanged and missing drafts', () => {
   assert.deepEqual(publicationStatus('12/11 · 出席', ''), {label: '待發布', pending: true});
@@ -21,6 +42,8 @@ test('the locked build keeps eight routes and the original role deployment entry
   assert.equal(platforms.length, 7);
   assert.equal(platformPath('role', false), '/roles/');
   assert.equal(platformPath('messageboard', false), '/platforms/messageboard/');
+  assert.match(readFileSync('.firebase/class-accounts-hosting/platform-entry.js', 'utf8'), /back.textContent = '回班級首頁'/);
+  assert.match(readFileSync('.firebase/class-accounts-hosting/roles/index.html', 'utf8'), /href="\/">回班級首頁<\/a>/);
   for (const platform of platforms) {
     const url = platformPath(platform, true);
     assert.equal(url, '/platforms/' + platform + '/');

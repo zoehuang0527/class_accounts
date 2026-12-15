@@ -20,8 +20,8 @@ h1 { font-size: clamp(1.65rem, 3.3vw, 2.38rem); letter-spacing: .02em; }
 h2 { font-size: 1.2rem; margin-bottom: 16px; }
 h3 { font-size: 1.05rem; }
 .identity { flex-shrink: 0; background: #e4f2f7; color: var(--snow-night); border-radius: 999px; padding: 5px 12px; font-size: .85rem; font-weight: 700; }
-.preview-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; margin-bottom: 18px; }
-.preview-banner p { margin: 2px 0 0; color: var(--muted); font-size: .9rem; }
+#bound-student { color: var(--snow-night); font-weight: 700; overflow-wrap: anywhere; }
+.mobile-jump { display: none; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
@@ -38,11 +38,30 @@ button:disabled { opacity: .55; cursor: default; }
 .panel { padding: clamp(16px, 4vw, 24px); }
 .panel > p { color: var(--muted); margin: 0 0 14px; }
 #features { margin-top: 27px; }
+#management, .home-footer { margin-top: 26px; }
+.home-footer .button { min-height: 44px; }
+.section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+.section-heading h2 { margin: 0; }
+.section-heading .button { min-height: 44px; }
+#today-content { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; color: var(--muted); }
+#today-content h3, #today-content li span { color: var(--snow-ink); }
+#today-content p, #today-content ul { margin: 8px 0 0; }
+#today-content ul { padding: 0; list-style: none; }
+#today-content li { display: grid; grid-template-columns: 3.4em 1fr; gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#today-content time { color: var(--snow-action); font-variant-numeric: tabular-nums; font-weight: 700; }
+#today-content small { display: block; color: var(--muted); }
+.admin-shortcuts { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.admin-shortcuts .button { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+.permissions { margin-top: 16px; color: var(--muted); }
+.permissions summary { width: fit-content; padding-block: 10px; color: var(--snow-action); cursor: pointer; font-weight: 700; }
+.permissions p { margin: 4px 0; }
+.permissions ul { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 8px 0; list-style: none; }
+.permissions li { padding: 3px 10px; border-radius: 6px; background: var(--soft); }
 .feature-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .feature { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 17px; }
 .feature p { color: var(--muted); font-size: .9rem; margin: 0 0 auto; }
-.feature-tag { display: inline-block; background: var(--soft); color: var(--muted); border-radius: 6px; padding: 2px 7px; font-size: .8rem; }
-.feature .button { font-size: .85rem; }
+.feature .button { min-height: 44px; font-size: .9rem; }
+.record-freshness { display: grid; justify-items: start; gap: 3px; color: var(--muted); font-size: .8rem; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .fields label, .post-form label { display: grid; gap: 5px; font-weight: 700; }
 input:not([type=checkbox]), select, textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--control-line); color: inherit; background: var(--control-bg); border-radius: 8px; }
@@ -86,9 +105,15 @@ dialog::backdrop { background: #172b4680; }
   .header-inner { min-height: 56px; }
   main { padding-top: 23px; }
   .page-heading { margin-bottom: 16px; }
+  #today-content { grid-template-columns: 1fr; gap: 12px; }
+  #account { min-height: 44px; }
+  .mobile-jump { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 16px; text-decoration: none; }
 }
 @media (max-width: 460px) {
   .page-heading { flex-wrap: wrap; gap: 10px; }
-  .preview-banner { align-items: flex-start; flex-direction: column; }
+  .feature-grid { gap: 10px; }
+  .feature { padding: 12px; }
+  .feature .button { width: 100%; padding-inline: 7px; }
+  .feature-description { display: none; }
   .fields { grid-template-columns: 1fr; }
 }

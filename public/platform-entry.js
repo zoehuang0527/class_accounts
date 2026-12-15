@@ -6,7 +6,7 @@ const {platform, entry} = script.dataset;
 const status = document.getElementById('central-access');
 const back = document.createElement('a');
 back.href = '/';
-back.textContent = '回班級權限中心';
+back.textContent = '回班級首頁';
 back.className = 'central-platform-back';
 const rosterLink = document.createElement('a');
 rosterLink.href = '/#student-roster';
@@ -63,7 +63,7 @@ try {
 
 function showError(error) {
   console.error(error.code || error.message);
-  status.textContent = '暫時無法確認班級權限，請回班級權限中心再試一次。';
+  status.textContent = '暫時無法確認班級權限，請回班級首頁再試一次。';
   status.hidden = false;
   document.body.replaceChildren(back, status);
   document.body.hidden = false;

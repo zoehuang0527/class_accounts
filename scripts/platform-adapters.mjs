@@ -67,5 +67,8 @@ export function adaptPlatform(root, platform) {
 }
 
 export function adaptRoleBoard(root) {
+  edit(root, 'index.html', source => replace(source,
+    'href="/">班級權限中心</a>', 'href="/">回班級首頁</a>'));
+  edit(root, 'app.js', source => replace(source, "      byId('accounts-link').hidden = true;\n", ''));
   adaptRoles(root, {edit, replace});
 }

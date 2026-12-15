@@ -80,9 +80,11 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     assert.equal((await getDocFromServer(doc(guest, 'entries', 'notice'))).data().title, '班級通知');
     await denied(getDocFromServer(post(guest)));
     await denied(getDocFromServer(board(guest)));
+    await denied(getDocFromServer(profile(guest, 'seat-1')));
     await claim(parent, 'parent', '1', 'parent');
     await claim(pending, 'pending', '2', 'student');
     await denied(getDocFromServer(post(pending)));
+    await denied(getDocFromServer(profile(parent, 'seat-1')));
     await review(admin, 'parent', 'seat-1', 'approved');
     await setDoc(score(admin, 'seat-1'), {text:'Original score', updatedAt:serverTimestamp()});
     await denied(setDoc(doc(admin, 'scoreManualItems', 'stale-client'), {scores:{'1':9000}}));
@@ -101,6 +103,9 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await restore.commit();
     await denied(getDocsFromServer(collection(parent, 'scoreManualItems')));
     assert.equal((await getDocFromServer(score(parent, 'seat-1'))).data().text, 'Original score');
+    assert.equal((await getDocFromServer(profile(parent, 'seat-1'))).data().name, 'Original');
+    await denied(getDocFromServer(profile(parent, 'seat-2')));
+    await denied(getDocsFromServer(collection(parent, 'students')));
     await denied(getDocFromServer(score(parent, 'seat-2')));
     assert.ok((await getDocFromServer(post(parent))).exists());
 
@@ -135,6 +140,7 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     archiveBatch.set(slot(admin, '2'), {studentId:'', changedAt:serverTimestamp(), claimAfter:serverTimestamp()});
     await archiveBatch.commit();
     await denied(getDocFromServer(doc(parent, archive.path)));
+    await denied(getDocFromServer(profile(parent, 'seat-1')));
     await denied(getDocFromServer(post(parent)));
 
     const cutoff = (await getDocFromServer(slot(admin, '2'))).data().claimAfter;

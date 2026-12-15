@@ -205,7 +205,11 @@ service cloud.firestore {
     }
 
     match /students/{studentId} {
-      allow read: if admin();
+      allow list: if admin();
+      allow get: if admin() || (googleUser() &&
+        exists(/databases/$(database)/documents/applications/$(request.auth.uid)) &&
+        application().status == 'approved' && application().get('studentId', '') == studentId &&
+        bindingCurrent(application()));
       allow create: if admin() && validNewStudent(studentId);
       allow update: if admin() && (validNameChange(studentId) || validReset(studentId) || validMove(studentId));
 

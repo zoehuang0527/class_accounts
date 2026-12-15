@@ -19,15 +19,13 @@
   <main>
     <section class="page-heading">
       <div>
-        <h1>班級權限中心</h1>
-        <p>查看開放的班級功能，或登入 Google 申請家長與學生權限。</p>
+        <h1>班級首頁</h1>
+        <p id="welcome" aria-live="polite">正在確認帳號與觀看權限…</p>
+        <p id="bound-student" hidden></p>
       </div>
       <div id="identity" class="identity">訪客</div>
     </section>
-    <div class="preview-banner card">
-      <div><strong>班級帳號與個人紀錄</strong><p>個人紀錄由管理員發布；免登入示範使用虛構資料。</p></div>
-      <button class="button secondary" id="switch-mode">開啟免登入示範</button>
-    </div>
+    <a class="button secondary mobile-jump" id="jump-to-features" href="#features-heading" hidden>前往班級功能</a>
     <nav id="demo-controls" class="views" aria-label="示範身分" hidden>
       <span>切換示範身分</span>
       <button data-demo="guest">訪客</button>
@@ -37,11 +35,29 @@
     </nav>
     <div id="notice" class="notice" role="status" hidden></div>
     <section id="application" class="panel" hidden></section>
-    <section id="management" class="panel" hidden></section>
-    <section id="features" aria-labelledby="features-heading">
-      <h2 id="features-heading">班級功能</h2>
-      <div class="feature-grid" id="feature-grid"></div>
+    <nav id="admin-shortcuts" class="admin-shortcuts" aria-label="管理員快捷入口" hidden>
+      <a class="button secondary" id="pending-applications" href="#review-heading">待審核申請</a>
+      <a class="button secondary" href="#batch-publish">待發布紀錄</a>
+    </nav>
+    <section id="today-panel" class="panel" aria-labelledby="today-heading" hidden>
+      <div class="section-heading">
+        <h2 id="today-heading">今日與近期</h2>
+        <button class="button secondary" id="open-contact" type="button">查看聯絡簿</button>
+      </div>
+      <div id="today-content" aria-live="polite"></div>
     </section>
+    <section id="features" aria-labelledby="features-heading">
+      <h2 id="features-heading" tabindex="-1">班級功能</h2>
+      <p id="feature-empty" hidden></p>
+      <div class="feature-grid" id="feature-grid"></div>
+      <details id="permission-details" class="permissions" hidden>
+        <summary>查看權限</summary>
+        <p>目前未開放的功能</p>
+        <ul id="unavailable-features"></ul>
+      </details>
+    </section>
+    <section id="management" class="panel" hidden></section>
+    <footer class="home-footer"><button class="button secondary" id="switch-mode">開啟免登入示範</button></footer>
     <dialog id="feature-dialog" aria-labelledby="feature-title">
       <form method="dialog" class="dialog-close"><button aria-label="關閉視窗">✕</button></form>
       <h2 id="feature-title"></h2>

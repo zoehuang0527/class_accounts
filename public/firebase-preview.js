@@ -260,15 +260,23 @@ export async function connect() {
     }, error);
   }
 
+  function watchDocument(ref, callback, error) {
+    return store.onSnapshot(ref, {includeMetadataChanges: true}, snap => {
+      if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) callback(snap.data());
+    }, error);
+  }
+
   return {
     watchUser: callback => authApi.onAuthStateChanged(auth, callback),
     watchPlatformAccount, watchShared,
     signIn: () => authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider()),
     signOut: () => authApi.signOut(auth),
     isAdmin: async email => (await store.getDoc(document('admins', email))).exists(),
-    watchPolicy: (callback, error) => store.onSnapshot(permissions, snap => callback(snap.data()), error),
-    watchApplication: (uid, callback, error) => store.onSnapshot(document('applications', uid),
-      snap => callback(snap.exists() ? {[uid]: snap.data()} : {}), error),
+    watchPolicy: (callback, error) => watchDocument(permissions, callback, error),
+    watchApplication: (uid, callback, error) => watchDocument(document('applications', uid),
+      data => callback(data ? {[uid]: data} : {}), error),
+    watchBoundStudent: (id, callback, error) => watchDocument(roster(id),
+      data => callback(data && {name: data.name, seat: data.seat}), error),
     watchApplications: (callback, error) => store.onSnapshot(list('applications'),
       snap => callback(Object.fromEntries(snap.docs.map(doc => [doc.id, doc.data()]))), error),
     apply,
@@ -289,9 +297,10 @@ export async function connect() {
     previewBatch, publishBatch,
     readRecord: async (id, feature) =>
       (await store.getDocFromServer(store.doc(db, 'students', id, 'records', feature))).data()?.text || '',
-    watchRecord: (id, feature, callback, error) => store.onSnapshot(
-      store.doc(db, 'students', id, 'records', feature), {includeMetadataChanges: true},
-      snap => { if (!snap.metadata.fromCache) callback(snap.data()?.text || ''); }, error),
+    watchRecord: (id, feature, callback, error) => watchDocument(record(id, feature),
+      data => callback(data?.text || '', data?.updatedAt), error),
+    watchRecordTime: (id, feature, callback, error) => watchDocument(record(id, feature),
+      data => callback(data?.updatedAt || null), error),
     changeRecord,
     savePolicy: policy => store.setDoc(permissions, policy),
     watchPosts: (callback, error) => store.onSnapshot(store.query(list('previewPosts'),

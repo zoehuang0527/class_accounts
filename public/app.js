@@ -1,5 +1,6 @@
 import { platformPath } from './platforms.js';
 import { mountBatchPublisher, publicationStatus } from './batch-publish.js';
+import { dateInTaipei, homepageEntries } from './homepage.js';
 
 const features = [
   ['contact', '聯絡簿', '查看班級通知與聯絡事項。', '週五請帶閱讀紀錄本。'],
@@ -63,6 +64,11 @@ let policyReady = false;
 let requestedPlatform = new URLSearchParams(location.search).get('platform');
 let routeNotice = false;
 let openRoster = location.hash === '#student-roster';
+let homeScope;
+const homeWatches = new Map();
+const seenRecords = new Map();
+const unavailable = Symbol('failed-home-read');
+const demoPublishedAt = Date.now();
 const eventTime = value => typeof value?.toMillis === 'function' ? value.toMillis() : Number(value || 0);
 const dateLabel = value => value ? new Date(eventTime(value)).toLocaleString('zh-TW', {timeZone: 'Asia/Taipei'}) : '';
 const seatNumbers = Array.from({length: classSize}, (_, index) => String(index + 1));
@@ -124,9 +130,10 @@ function updateRoleFields() {
 
 function renderApplication(state) {
   const section = $('application');
-  section.hidden = !state.user || state.admin || !state.ready;
+  const application = state.applications[state.user?.uid];
+  section.hidden = !state.user || state.admin || !state.ready ||
+    (application?.status === 'approved' && Boolean(application.studentId));
   if (section.hidden) { section.replaceChildren(); return; }
-  const application = state.applications[state.user.uid];
   if (application && editingApplication !== state.user.uid) {
     section.innerHTML = '<h2>申請狀態</h2><p>' + html(application.name) + ' · ' +
       roleNames[application.role] + (application.seat ? ' · 申請座號 ' + html(application.seat) + ' 號' : '') +
@@ -218,7 +225,7 @@ function renderManagement(state) {
   section.hidden = !state.admin || !state.ready;
   if (section.hidden) { section.replaceChildren(); return; }
   if (!$('permission-form')) {
-    section.innerHTML = '<h2>申請審核</h2><p>系統依座號帶入名冊。請確認申請人和學生的關係後再核准。每位學生限 1 個學生帳號、2 個家長帳號。</p>' +
+    section.innerHTML = '<h2 id="review-heading" tabindex="-1">申請審核</h2><p>系統依座號帶入名冊。請確認申請人和學生的關係後再核准。每位學生限 1 個學生帳號、2 個家長帳號。</p>' +
       '<div class="fields review-filters"><label>搜尋申請<input id="review-search" type="search" placeholder="姓名、座號或 Google 帳號"></label>' +
       '<label>審核狀態<select id="review-status"><option value="">所有狀態</option>' +
       Object.entries(statusNames).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join('') +
@@ -637,10 +644,23 @@ function openFeature(id) {
   $('feature-title').textContent = label;
   if (personal(id)) {
     activeStudent = state.applications[state.user.uid].studentId;
-    if (demoMode) showRecord(demo.records[activeStudent]?.[id]);
+    if (demoMode) {
+      const value = demo.records[activeStudent]?.[id];
+      showRecord(value);
+      if (value) setRecordSeen(state.user.uid, activeStudent, id, demo.publishedAt?.[activeStudent]?.[id] || demoPublishedAt);
+      renderHome(state);
+    }
     else {
       $('feature-content').textContent = '載入個人紀錄中…';
-      featureSubscription = backend.watchRecord(activeStudent, id, showRecord, reportReadError);
+      const studentId = activeStudent;
+      featureSubscription = backend.watchRecord(studentId, id, (value, updatedAt) => {
+        if (activeFeature !== id || activeStudent !== studentId || current() !== state || !access(id)) return;
+        showRecord(value);
+        if (updatedAt) {
+          setRecordSeen(state.user.uid, studentId, id, eventTime(updatedAt));
+          renderHome(state);
+        }
+      }, reportReadError);
     }
   } else if (!demoMode) {
     $('feature-content').textContent = '載入班級內容…';
@@ -706,6 +726,153 @@ function renderPosts(posts) {
   }));
 }
 
+function recordSeenKey(uid, studentId, feature) {
+  return 'class-accounts-seen:' + JSON.stringify([uid, studentId, feature]);
+}
+
+function recordSeen(uid, studentId, feature) {
+  const key = recordSeenKey(uid, studentId, feature);
+  if (!seenRecords.has(key)) {
+    try { seenRecords.set(key, Number(localStorage.getItem(key)) || 0); }
+    catch { return 0; }
+  }
+  return seenRecords.get(key);
+}
+
+function setRecordSeen(uid, studentId, feature, time) {
+  if (time <= recordSeen(uid, studentId, feature)) return;
+  const key = recordSeenKey(uid, studentId, feature);
+  seenRecords.set(key, time);
+  try { localStorage.setItem(key, String(time)); }
+  catch { /* The current tab still tracks the last read time. */ }
+}
+
+function syncHomeWatches(state, me) {
+  const id = me?.status === 'approved' ? me.studentId : '';
+  const scope = [demoMode, state.ready, state.user?.uid, state.admin, id].join(':');
+  const sources = new Map();
+  if (backend && !demoMode && state.ready) {
+    if (policyReady && access('contact', state)) {
+      sources.set('contact', (next, fail) => backend.watchShared('contact', next, fail));
+    }
+    if (id && !state.admin) {
+      sources.set('student', (next, fail) => backend.watchBoundStudent(id, next, fail));
+      for (const [feature] of personalFeatures) {
+        if (policyReady && access(feature, state)) {
+          sources.set(feature, (next, fail) => backend.watchRecordTime(id, feature, next, fail));
+        }
+      }
+    }
+  }
+  for (const [key, watch] of homeWatches) {
+    if (scope !== homeScope || !sources.has(key)) {
+      homeWatches.delete(key);
+      watch.stop();
+    }
+  }
+  homeScope = scope;
+  for (const [key, subscribe] of sources) {
+    if (homeWatches.has(key)) continue;
+    const watch = {};
+    homeWatches.set(key, watch);
+    const receive = value => {
+      if (homeWatches.get(key) !== watch) return;
+      watch.value = value;
+      renderHome(current());
+    };
+    watch.stop = subscribe(receive, () => receive(unavailable));
+  }
+}
+
+function renderToday(state) {
+  const panel = $('today-panel');
+  panel.hidden = !state.ready || !access('contact', state);
+  const target = $('today-content');
+  if (panel.hidden) {
+    updateMarkup(target, '');
+    return;
+  }
+  const today = dateInTaipei();
+  const entries = demoMode ? [
+    {category: 'other', title: '週五請帶閱讀紀錄本（示範）', entryDate: today},
+    {category: 'materials', title: '繳交校外教學回條（示範）', eventDate: today},
+    {category: 'homework', title: '數學習作（示範）', eventDate: today},
+  ] : homeWatches.get('contact')?.value;
+  if (!entries || entries === unavailable) {
+    updateMarkup(target, entries === unavailable ? '目前無法讀取聯絡簿。' : '正在讀取班級消息…');
+    return;
+  }
+  const {upcoming, notices} = homepageEntries(entries, today, id => access(id, state));
+  const markup = [
+    ['未來一週', upcoming, '未來一週沒有已發布的到期事項。'],
+    ['近期通知', notices, '這一週沒有新通知。'],
+  ].map(([label, items, empty]) => '<section><h3>' + label + '</h3>' + (items.length ?
+    '<ul>' + items.map(item => '<li><time datetime="' + html(item.date) + '">' +
+      (item.date === today ? '今天' : html(item.date.slice(5).replace('-', '/'))) + '</time><span><small>' +
+      item.label + '</small>' + html(item.title) + '</span></li>').join('') + '</ul>' : '<p>' + empty + '</p>') +
+    '</section>').join('');
+  updateMarkup(target, markup);
+}
+
+function updateMarkup(target, markup) {
+  if (target.homeMarkup === markup) return;
+  target.innerHTML = markup;
+  target.homeMarkup = markup;
+}
+
+function updateText(target, text) {
+  if (target.textContent !== text) target.textContent = text;
+}
+
+function renderHome(state) {
+  const me = state.applications[state.user?.uid];
+  updateText($('welcome'), !state.ready ? '正在確認帳號與觀看權限…' : state.admin ? '從這裡前往各項班級功能與管理工作。' :
+    !state.user ? '可直接查看公開功能。使用 Google 登入、填寫身分申請，通過審核後即可使用開放的功能。' :
+    me?.status === 'approved' ? '可使用下方已開放的班級功能。' :
+    me?.status === 'pending' ? '申請已送出，等待管理員審核。' :
+    me ? '請查看下方的申請狀態。' : '已登入 Google，請填寫下方的身分申請。');
+  const studentId = me?.status === 'approved' && !state.admin ? me.studentId : '';
+  const student = studentId && (demoMode ? state.roster[studentId] : homeWatches.get('student')?.value);
+  const bound = $('bound-student');
+  bound.hidden = !studentId;
+  updateText(bound, !studentId ? '' : student?.name ? '目前查看：' + student.name + '（' + student.seat + ' 號）' :
+    student === unavailable ? '目前無法確認綁定的學生。' : '正在確認綁定的學生…');
+  $('admin-shortcuts').hidden = !state.admin || !state.ready;
+  const pending = Object.values(state.applications).filter(application => application.status === 'pending').length;
+  $('pending-applications').textContent = '待審核申請' + (state.admin && state.ready ? '（' + pending + '）' : '');
+  renderToday(state);
+
+  const available = features.filter(([id]) => state.ready && access(id, state));
+  $('jump-to-features').hidden = !available.length || $('today-panel').hidden;
+  const empty = $('feature-empty');
+  empty.hidden = available.length > 0;
+  empty.textContent = !state.ready || (!demoMode && !policyReady && !state.admin) ? '正在確認可使用的功能…' :
+    me?.status === 'pending' ? '審核通過後，開放的功能會顯示在這裡。' : '目前沒有開放給你使用的班級功能。';
+  const grid = $('feature-grid');
+  updateMarkup(grid, available.map(([id, label, description]) => {
+    const action = state.admin && personal(id) ? '管理' : '查看';
+    return '<article class="feature card"><h3>' + label + '</h3><p class="feature-description">' + description + '</p>' +
+      (studentId && personal(id) ? '<div class="record-freshness" id="freshness-' + id + '"></div>' : '') +
+      '<button class="button secondary" data-feature="' + id + '">' + action + label + '</button></article>';
+  }).join(''));
+  if (studentId) {
+    for (const [id] of available) {
+      const badge = $('freshness-' + id);
+      if (!badge) continue;
+      const timestamp = demoMode ? (demo.records[studentId]?.[id] ? demo.publishedAt?.[studentId]?.[id] || demoPublishedAt : null) :
+        homeWatches.get(id)?.value;
+      const time = timestamp && timestamp !== unavailable ? eventTime(timestamp) : 0;
+      const isNew = time && recordSeen(state.user.uid, studentId, id) < time;
+      updateMarkup(badge, time ? (isNew ? '<span class="publication-badge">有新紀錄</span>' : '') +
+        '<time datetime="' + new Date(time).toISOString() + '">發布於 ' + html(dateLabel(time)) + '</time>' :
+        timestamp === unavailable ? '暫時無法確認發布狀態' : timestamp === null ? '尚未發布' : '正在確認發布狀態…');
+    }
+  }
+  const locked = features.filter(([id]) => !access(id, state));
+  $('permission-details').hidden = !state.ready || (!demoMode && !policyReady) || !locked.length;
+  updateMarkup($('unavailable-features'), locked.map(([, label]) => '<li>' + label + '</li>').join(''));
+}
+
 function render() {
   const state = current();
   if (activeFeature && (!access(activeFeature, state) ||
@@ -714,6 +881,8 @@ function render() {
   $('identity').textContent = roleNames[identity(state)] + (me ? ' · ' + statusNames[me.status] : '');
   $('account').hidden = demoMode || !backend;
   $('account').textContent = state.user ? '登出 Google' : '使用 Google 登入';
+  $('account').classList.toggle('primary', !state.user);
+  $('account').classList.toggle('secondary', Boolean(state.user));
   $('account').disabled = !state.ready;
   $('demo-controls').hidden = !demoMode;
   $('switch-mode').textContent = demoMode ? '返回 Google 登入試用' : '開啟免登入示範';
@@ -722,15 +891,8 @@ function render() {
   }
   renderApplication(state);
   renderManagement(state);
-  $('feature-grid').innerHTML = features.map(([id, label, description]) => {
-    const allowed = access(id, state);
-    const restricted = personal(id) || id === 'messageboard';
-    const status = allowed ? '已開放' : restricted && !state.user ? '須登入並通過審核' : '未開放';
-    const action = state.admin && personal(id) ? '管理' : '查看';
-    return '<article class="feature card"><h3>' + label + '</h3><p>' + description +
-      '</p><span class="feature-tag">' + status + '</span>' +
-      (allowed ? '<button class="button secondary" data-feature="' + id + '">' + action + label + '</button>' : '') + '</article>';
-  }).join('');
+  syncHomeWatches(state, me);
+  renderHome(state);
   if (requestedPlatform && !demoMode && state.ready && policyReady) {
     const id = requestedPlatform;
     const feature = features.find(([key]) => key === id);
@@ -767,6 +929,15 @@ $('feature-grid').onclick = event => {
   const button = event.target.closest('button[data-feature]');
   if (button) openFeature(button.dataset.feature);
 };
+$('open-contact').onclick = () => openFeature('contact');
+$('pending-applications').onclick = () => {
+  $('review-search').value = '';
+  $('review-status').value = 'pending';
+  renderManagement(current());
+};
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) renderHome(current());
+});
 $('account').onclick = event => perform(event.currentTarget, () =>
   live.user ? backend.signOut() : backend.signIn());
 $('switch-mode').onclick = () => {

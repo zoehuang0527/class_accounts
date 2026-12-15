@@ -7,6 +7,8 @@ export function publicationStatus(draft, published) {
 
 export function mountBatchPublisher(section, features, preview, publish, dateLabel, onPublished) {
   const host = document.createElement('section');
+  host.id = 'batch-publish';
+  host.tabIndex = -1;
   host.className = 'batch-publish';
   host.innerHTML = '<h2 class="section-title">批次發布個人紀錄</h2>' +
     '<p>選擇功能後預覽全班。逐筆勾選要更新的紀錄，未勾選的紀錄會保留。</p>' +
