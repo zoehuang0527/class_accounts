@@ -1,3 +1,5 @@
+import { semesterStorage } from './semester-storage.js';
+
 export async function connect() {
   const response = await fetch('/__/firebase/init.json');
   if (!response.ok) throw new Error('Firebase config unavailable');
@@ -268,6 +270,7 @@ export async function connect() {
 
   return {
     watchUser: callback => authApi.onAuthStateChanged(auth, callback),
+    semesters: semesterStorage(store, db, watchDocument),
     watchPlatformAccount, watchShared,
     signIn: () => authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider()),
     signOut: () => authApi.signOut(auth),

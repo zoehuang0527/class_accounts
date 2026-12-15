@@ -7,10 +7,30 @@ const submission = {
 const attendance = {present: '出席', late: '遲到', leave: '請假', unknown: '未登記'};
 const dateOf = item => item.examDate || item.dueDate || item.eventDate || '';
 
+export async function platformEntries(store, db, ...path) {
+  return (await store.getDocsFromServer(store.collection(db, ...path))).docs.map(doc => {
+    const data = doc.data();
+    return {...data, sourceStudentId: data.id, id: doc.id};
+  });
+}
+
+export function gradeItems(feature, contact, linked, manual, archives) {
+  const linkedById = new Map(linked.map(item => [item.id, item]));
+  const archived = new Set(archives.map(item => item.source + '_' + (item.sourceStudentId || item.id)));
+  const restored = new Set([...manual.map(item => item.id), ...archives.filter(item => item.source === 'manual')
+    .map(item => item.sourceStudentId || item.id)].filter(id => id.startsWith('restored_contact_')).map(id => id.slice(9)));
+  const categories = feature === 'score' ? ['exam'] : ['homework', 'materials'];
+  return [
+    ...contact.filter(item => item.eventDate && categories.includes(item.category) &&
+      !archived.has('contact_' + item.id) && !restored.has('contact_' + item.id))
+      .map(item => ({...item, ...linkedById.get(item.id)})),
+    ...manual.filter(item => !archived.has('manual_' + item.id)),
+    ...archives,
+  ].sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
+}
+
 export async function personalDrafts(store, db, uid, feature, students) {
-  const list = (...path) => store.getDocsFromServer(store.collection(db, ...path));
-  const entries = async (...path) => (await list(...path)).docs.map(doc =>
-    ({...doc.data(), sourceStudentId: doc.data().id, id: doc.id}));
+  const entries = (...path) => platformEntries(store, db, ...path);
   const lines = new Map(students.map(student => [student.id, []]));
   if (feature === 'award') {
     const { classroomSnapshot, rosterFromStudents } = await import('./platforms/award/classroom.js');
@@ -57,15 +77,7 @@ export async function personalDrafts(store, db, uid, feature, students) {
     const [contact, linked, manual, archives] = await Promise.all([
       entries('entries'), entries(feature + 'ContactProgress'), entries(feature + 'ManualItems'), entries(feature + 'Archives'),
     ]);
-    const linkedById = new Map(linked.map(item => [item.id, item]));
-    const archived = new Set(archives.map(item => item.source + '_' + item.id));
-    const categories = feature === 'score' ? ['exam'] : ['homework', 'materials'];
-    const source = [
-      ...contact.filter(item => item.eventDate && categories.includes(item.category) &&
-        !archived.has('contact_' + item.id)).map(item => ({...item, ...linkedById.get(item.id)})),
-      ...manual.filter(item => !archived.has('manual_' + item.id)),
-      ...archives,
-    ].sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
+    const source = gradeItems(feature, contact, linked, manual, archives);
     for (const item of source) {
       for (const student of students) {
         const score = studentValue(item, 'scores', student);

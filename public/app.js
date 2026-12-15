@@ -1,6 +1,7 @@
 import { platformPath } from './platforms.js';
 import { mountBatchPublisher, publicationStatus } from './batch-publish.js';
 import { dateInTaipei, homepageEntries } from './homepage.js';
+import { mountFamilySemester, mountSemesterEditor } from './semester-ui.js';
 
 const features = [
   ['contact', '聯絡簿', '查看班級通知與聯絡事項。', '週五請帶閱讀紀錄本。'],
@@ -11,9 +12,12 @@ const features = [
   ['award', '班級獎勵', '查看個人獎勵紀錄。', '閱讀任務：獲得 1 點。'],
   ['chart', '座位表', '查看班級座位配置。', '範例座位：靠窗第一排。'],
   ['role', '班級職務', '查看班級分工與職務。', '本週圖書股長負責整理書架。'],
+  ['semester', '學習歷程總結', '查看已發布的學期摘要與評語。'],
 ];
 const personalFeatures = features.filter(([id]) => ['score', 'homework', 'attendance', 'award'].includes(id));
 const personal = id => personalFeatures.some(([key]) => key === id);
+const requiresBinding = id => personal(id) || id === 'semester';
+const portalFeatures = () => demoMode ? features.filter(([id]) => id !== 'semester') : features;
 const roleNames = { guest: '訪客', parent: '家長', student: '學生', admin: '管理員' };
 const statusNames = { pending: '待審核', approved: '已核准', rejected: '未通過', revoked: '已撤銷', archived: '已封存' };
 const demoKey = 'class-accounts-demo-v2';
@@ -58,6 +62,7 @@ let closeSubscriptions = () => {};
 let activeFeature;
 let activeStudent;
 let featureSubscription;
+let semesterAccess;
 let recordLoad = 0;
 let editingApplication;
 let policyReady = false;
@@ -95,11 +100,12 @@ function identity(state) {
 }
 
 function access(id, state = current()) {
+  if (demoMode && id === 'semester') return false;
   if (state.admin) return true;
-  if (!state.user) return id !== 'messageboard' && !personal(id) && state.policy.guest[id] === true;
+  if (!state.user) return id !== 'messageboard' && !requiresBinding(id) && state.policy.guest[id] === true;
   const application = state.applications[state.user.uid];
   return application?.status === 'approved' && state.policy[application.role]?.[id] === true &&
-    (!personal(id) || Boolean(application.studentId));
+    (!requiresBinding(id) || Boolean(application.studentId));
 }
 
 function notice(message) {
@@ -230,13 +236,13 @@ function renderManagement(state) {
       '<label>審核狀態<select id="review-status"><option value="">所有狀態</option>' +
       Object.entries(statusNames).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join('') +
       '</select></label></div><p id="review-count" role="status"></p><ul class="review-list" id="reviews"></ul>' +
-      '<h2>各身分的觀看權限</h2><p>勾選後儲存。四項個人紀錄只對核准且已綁定的家長與學生開放。</p>' +
+      '<h2>各身分的觀看權限</h2><p>勾選後儲存。個人紀錄與學期總結只對核准且已綁定的家長與學生開放。</p>' +
       '<form id="permission-form"><div class="table-wrap"><table><thead><tr><th scope="col">功能</th>' +
       ['guest', 'parent', 'student'].map(role => '<th scope="col">' + roleNames[role] + '</th>').join('') +
-      '</tr></thead><tbody>' + features.map(([id, label]) => '<tr><th scope="row">' + label + '</th>' +
+      '</tr></thead><tbody>' + portalFeatures().map(([id, label]) => '<tr><th scope="row">' + label + '</th>' +
         ['guest', 'parent', 'student'].map(role => '<td><input type="checkbox" name="' + role + '-' + id +
           '" aria-label="' + roleNames[role] + '可以查看' + label + '"' +
-          (role === 'guest' && (personal(id) || id === 'messageboard') ? ' disabled' : '') + '></td>').join('') + '</tr>').join('') +
+          (role === 'guest' && (requiresBinding(id) || id === 'messageboard') ? ' disabled' : '') + '></td>').join('') + '</tr>').join('') +
       '</tbody></table></div><button class="button primary" type="submit">儲存權限</button></form>';
     const form = $('permission-form');
     form.onchange = () => { form.dataset.dirty = 'true'; };
@@ -246,7 +252,7 @@ function renderManagement(state) {
       for (const [role, rules] of Object.entries(policy)) {
         for (const id of Object.keys(rules)) {
           const field = form.elements[role + '-' + id];
-          rules[id] = !field.disabled && field.checked;
+          rules[id] = Boolean(field && !field.disabled && field.checked);
         }
       }
       perform(event.submitter, async () => {
@@ -316,13 +322,14 @@ function renderManagement(state) {
   const form = $('permission-form');
   if (!form.dataset.dirty) {
     for (const [role, rules] of Object.entries(state.policy)) {
-      for (const [id] of features) {
+      for (const [id] of portalFeatures()) {
         const field = form.elements[role + '-' + id];
         field.checked = !field.disabled && rules[id] === true;
       }
     }
   }
   renderRecords(state);
+  if (!demoMode && !$('semester-tools')) mountSemesterEditor(section, backend.semesters, current, dateLabel);
   renderHistory(state);
   if (openRoster) {
     openRoster = false;
@@ -624,10 +631,25 @@ function showRecord(value) {
   content.textContent = value || '管理員尚未發布這項個人紀錄。';
 }
 
+function syncFamilySemester(state) {
+  const allowed = personalFeatures.map(([id]) => id).filter(id => access(id, state));
+  const signature = allowed.join(',');
+  if (signature === semesterAccess) return;
+  featureSubscription?.();
+  semesterAccess = signature;
+  featureSubscription = mountFamilySemester($('feature-content'), backend.semesters, activeStudent,
+    id => allowed.includes(id), dateLabel);
+}
+
 function openFeature(id) {
   if (!access(id)) return;
   $('feature-content').classList.remove('record-content');
   const state = current();
+  if (state.admin && id === 'semester') {
+    $('semester-tools').focus();
+    $('semester-tools').scrollIntoView();
+    return;
+  }
   const destination = platformPath(id, state.admin);
   if (destination && !demoMode) {
     window.location.assign(destination);
@@ -642,7 +664,10 @@ function openFeature(id) {
   activeFeature = id;
   const [, label,, example] = features.find(([key]) => key === id);
   $('feature-title').textContent = label;
-  if (personal(id)) {
+  if (id === 'semester') {
+    activeStudent = state.applications[state.user.uid].studentId;
+    syncFamilySemester(state);
+  } else if (personal(id)) {
     activeStudent = state.applications[state.user.uid].studentId;
     if (demoMode) {
       const value = demo.records[activeStudent]?.[id];
@@ -842,7 +867,7 @@ function renderHome(state) {
   $('pending-applications').textContent = '待審核申請' + (state.admin && state.ready ? '（' + pending + '）' : '');
   renderToday(state);
 
-  const available = features.filter(([id]) => state.ready && access(id, state));
+  const available = portalFeatures().filter(([id]) => state.ready && access(id, state));
   $('jump-to-features').hidden = !available.length || $('today-panel').hidden;
   const empty = $('feature-empty');
   empty.hidden = available.length > 0;
@@ -850,7 +875,7 @@ function renderHome(state) {
     me?.status === 'pending' ? '審核通過後，開放的功能會顯示在這裡。' : '目前沒有開放給你使用的班級功能。';
   const grid = $('feature-grid');
   updateMarkup(grid, available.map(([id, label, description]) => {
-    const action = state.admin && personal(id) ? '管理' : '查看';
+    const action = state.admin && requiresBinding(id) ? '管理' : '查看';
     return '<article class="feature card"><h3>' + label + '</h3><p class="feature-description">' + description + '</p>' +
       (studentId && personal(id) ? '<div class="record-freshness" id="freshness-' + id + '"></div>' : '') +
       '<button class="button secondary" data-feature="' + id + '">' + action + label + '</button></article>';
@@ -868,7 +893,7 @@ function renderHome(state) {
         timestamp === unavailable ? '暫時無法確認發布狀態' : timestamp === null ? '尚未發布' : '正在確認發布狀態…');
     }
   }
-  const locked = features.filter(([id]) => !access(id, state));
+  const locked = portalFeatures().filter(([id]) => !access(id, state));
   $('permission-details').hidden = !state.ready || (!demoMode && !policyReady) || !locked.length;
   updateMarkup($('unavailable-features'), locked.map(([, label]) => '<li>' + label + '</li>').join(''));
 }
@@ -877,6 +902,7 @@ function render() {
   const state = current();
   if (activeFeature && (!access(activeFeature, state) ||
     (activeStudent && activeStudent !== state.applications[state.user?.uid]?.studentId))) closeFeature();
+  if (activeFeature === 'semester') syncFamilySemester(state);
   const me = state.applications[state.user?.uid];
   $('identity').textContent = roleNames[identity(state)] + (me ? ' · ' + statusNames[me.status] : '');
   $('account').hidden = demoMode || !backend;
@@ -910,6 +936,7 @@ function render() {
 function closeFeature() {
   activeFeature = undefined;
   activeStudent = undefined;
+  semesterAccess = undefined;
   featureSubscription?.();
   featureSubscription = undefined;
   $('feature-content').replaceChildren();

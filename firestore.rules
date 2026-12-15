@@ -20,7 +20,7 @@ service cloud.firestore {
       let policyPath = /databases/$(database)/documents/settings/permissions;
       let role = application().role;
       return application().status == 'approved' && bindingCurrent(application()) && exists(policyPath) &&
-        (role == 'parent' || role == 'student') && get(policyPath).data[role][feature] == true;
+        (role == 'parent' || role == 'student') && get(policyPath).data[role].get(feature, false) == true;
     }
 
     function allowed(feature) {
@@ -144,9 +144,9 @@ service cloud.firestore {
     }
 
     function validPermissions(p) {
-      return p.keys().hasOnly(['contact', 'score', 'homework', 'messageboard', 'attendance', 'award', 'chart', 'role']) &&
+      return p.keys().hasOnly(['contact', 'score', 'homework', 'messageboard', 'attendance', 'award', 'chart', 'role', 'semester']) &&
         p.contact is bool && p.score is bool && p.homework is bool && p.messageboard is bool &&
-        p.attendance is bool && p.award is bool && p.chart is bool && p.role is bool;
+        p.attendance is bool && p.award is bool && p.chart is bool && p.role is bool && p.get('semester', false) is bool;
     }
 
     match /admins/{email} {
@@ -200,7 +200,7 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly(['guest', 'parent', 'student']) &&
         validPermissions(request.resource.data.guest) && !request.resource.data.guest.messageboard &&
         !request.resource.data.guest.score && !request.resource.data.guest.homework &&
-        !request.resource.data.guest.attendance && !request.resource.data.guest.award &&
+        !request.resource.data.guest.attendance && !request.resource.data.guest.award && !request.resource.data.guest.get('semester', false) &&
         validPermissions(request.resource.data.parent) && validPermissions(request.resource.data.student);
     }
 
@@ -222,6 +222,57 @@ service cloud.firestore {
           request.resource.data.text is string && request.resource.data.text.size() > 0 &&
           request.resource.data.text.size() <= 6000 && request.resource.data.updatedAt == request.time;
         allow delete: if personalFeature(feature) && admin();
+      }
+
+      match /semesterSummaries/{term} {
+        function ownSummary() {
+          return allowed('semester') && application().get('studentId', '') == studentId;
+        }
+
+        function termPath() {
+          return /databases/$(database)/documents/students/$(studentId)/semesterSummaries/$(term);
+        }
+
+        function validTerm(data) {
+          return data.keys().hasOnly(['label', 'start', 'end', 'through', 'updatedAt']) &&
+            data.label is string && data.label.size() > 0 && data.label.size() <= 60 &&
+            term.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+            term == data.start + '_' + data.end && data.through is string &&
+            data.through.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && data.updatedAt == request.time;
+        }
+
+        allow read: if admin() || ownSummary();
+        allow create, update: if admin() && namedStudent(studentId) && validTerm(request.resource.data);
+        allow delete: if admin();
+
+        match /sections/{section} {
+          function validSection() {
+            return personalFeature(section) || section in ['dailyComment', 'learningComment'];
+          }
+
+          function canReadSection() {
+            return personalFeature(section) ? allowed(section) :
+              section == 'dailyComment' ? allowed('attendance') && allowed('award') :
+              section == 'learningComment' && allowed('homework') && allowed('score');
+          }
+
+          allow get: if validSection() && (admin() || (ownSummary() && exists(termPath()) && canReadSection()));
+          allow create, update: if validSection() && admin() && namedStudent(studentId) &&
+            getAfter(termPath()).data.updatedAt == request.time &&
+            request.resource.data.keys().hasOnly(['text']) && request.resource.data.text is string &&
+            request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 6000;
+          allow delete: if admin();
+        }
+      }
+
+      match /semesterDrafts/{term} {
+        allow get, delete: if admin();
+        allow create, update: if admin() && namedStudent(studentId) &&
+          term.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+          request.resource.data.keys().hasOnly(['dailyComment', 'learningComment', 'updatedAt']) &&
+          request.resource.data.dailyComment is string && request.resource.data.dailyComment.size() <= 1500 &&
+          request.resource.data.learningComment is string && request.resource.data.learningComment.size() <= 1500 &&
+          request.resource.data.updatedAt == request.time;
       }
     }
 

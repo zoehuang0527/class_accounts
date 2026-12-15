@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bySeat, projectGrades } from '../public/student-links.js';
+import { semesterStorage } from '../public/semester-storage.js';
 import { initializeApp, deleteApp } from 'firebase/app';
+import * as firestore from 'firebase/firestore';
 import {
   collection, collectionGroup, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore,
   query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
@@ -37,6 +39,11 @@ const quota = (db, id) => doc(db, 'studentAccounts', id);
 const score = (db, id) => doc(db, 'students', id, 'records', 'score');
 const post = db => doc(db, 'sharedPosts', 'test-post');
 const board = db => doc(db, 'classRoleBoards', 'current');
+const summaryId = '2026-09-01_2027-01-31';
+const summaryCollection = (db, id) => collection(db, 'students', id, 'semesterSummaries');
+const summary = (db, id) => doc(summaryCollection(db, id), summaryId);
+const summarySection = (db, id, section) => doc(db, 'students', id, 'semesterSummaries', summaryId, 'sections', section);
+const semesterDraft = (db, id) => doc(db, 'students', id, 'semesterDrafts', summaryId);
 const policy = () => Object.fromEntries(['guest', 'parent', 'student'].map(role => [role, Object.fromEntries(
   ['contact', 'score', 'homework', 'messageboard', 'attendance', 'award', 'chart', 'role'].map(id => [id, false]),
 )]));
@@ -109,6 +116,46 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await denied(getDocFromServer(score(parent, 'seat-2')));
     assert.ok((await getDocFromServer(post(parent))).exists());
 
+    for (const id of ['seat-1', 'seat-2']) {
+      const publication = writeBatch(admin);
+      publication.set(summary(admin, id), {label:'第一學期', start:'2026-09-01', end:'2027-01-31', through:'2026-12-15', updatedAt:serverTimestamp()});
+      for (const section of ['score', 'homework', 'award', 'dailyComment', 'learningComment']) {
+        publication.set(summarySection(admin, id, section), {text: section + ' for ' + id});
+      }
+      await publication.commit();
+    }
+    await denied(getDocFromServer(summarySection(parent, 'seat-1', 'score')));
+    permissions.parent.semester = true;
+    permissions.student.semester = true;
+    await setDoc(doc(admin, 'settings', 'permissions'), permissions);
+    const service = semesterStorage(firestore, admin);
+    const period = {id:summaryId, label:'第一學期', start:'2026-09-01', end:'2027-01-31', through:'2026-12-15'};
+    const row = {student:{id:'seat-1', name:'Original', seat:'1'},
+      published:(await getDocFromServer(summary(admin, 'seat-1'))).data(), includeComments:true,
+      comments:{dailyComment:'Draft', learningComment:'New feedback'},
+      sections:{score:'score for seat-1', homework:'homework for seat-1', award:'award for seat-1'}};
+    row.draft = await service.saveDraft(period, row);
+    assert.equal((await getDocFromServer(semesterDraft(admin, 'seat-1'))).data().dailyComment, 'Draft');
+    await denied(getDocFromServer(semesterDraft(parent, 'seat-1')));
+    assert.equal((await getDocsFromServer(summaryCollection(parent, 'seat-1'))).size, 1);
+    await denied(getDocsFromServer(summaryCollection(parent, 'seat-2')));
+    await denied(getDocFromServer(summary(guest, 'seat-1')));
+    await denied(getDocFromServer(summary(pending, 'seat-1')));
+    assert.equal((await getDocFromServer(summarySection(parent, 'seat-1', 'score'))).data().text, 'score for seat-1');
+    for (const section of ['homework', 'award', 'dailyComment', 'learningComment']) {
+      await denied(getDocFromServer(summarySection(parent, 'seat-1', section)));
+    }
+    permissions.parent.homework = true;
+    await setDoc(doc(admin, 'settings', 'permissions'), permissions);
+    assert.equal((await getDocFromServer(summarySection(parent, 'seat-1', 'learningComment'))).data().text, 'learningComment for seat-1');
+    const saved = await service.write(period, row);
+    assert.equal(saved.draft.learningComment, 'New feedback');
+    assert.equal((await getDocFromServer(summarySection(parent, 'seat-1', 'learningComment'))).data().text, 'New feedback');
+    await assert.rejects(service.write(period, row), /重新預覽/);
+    await denied(getDocFromServer(summarySection(parent, 'seat-2', 'learningComment')));
+    await denied(setDoc(summarySection(parent, 'seat-1', 'score'), {text:'unauthorized'}));
+    await denied(setDoc(summarySection(admin, 'seat-1', 'score'), {text:'requires publication'}));
+
     const swap = writeBatch(admin);
     for (const [id, before, after] of [['seat-1','1','2'], ['seat-2','2','1']]) {
       const event = doc(collection(admin, 'rosterEvents'));
@@ -139,6 +186,8 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     archiveBatch.update(profile(admin, 'seat-1'), {name:'', resetAt:serverTimestamp(), archiveId:archive.id});
     archiveBatch.set(slot(admin, '2'), {studentId:'', changedAt:serverTimestamp(), claimAfter:serverTimestamp()});
     await archiveBatch.commit();
+    await denied(getDocFromServer(summarySection(parent, 'seat-1', 'score')));
+    assert.ok((await getDocFromServer(summary(admin, 'seat-1'))).exists());
     await denied(getDocFromServer(doc(parent, archive.path)));
     await denied(getDocFromServer(profile(parent, 'seat-1')));
     await denied(getDocFromServer(post(parent)));
@@ -152,6 +201,8 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await enroll.commit();
     await denied(updateDoc(profile(admin, 'seat-1'), {name:'Someone else'}));
     await review(admin, 'replacement', replacementId, 'approved');
+    assert.equal((await getDocsFromServer(summaryCollection(newStudent, replacementId))).size, 0);
+    await denied(getDocFromServer(summarySection(newStudent, 'seat-1', 'score')));
     assert.equal((await getDocFromServer(score(newStudent, replacementId))).exists(), false);
     assert.deepEqual(await projectedScores(), {'1':8000});
     await setDoc(score(admin, replacementId), {text:'Replacement score', updatedAt:serverTimestamp()});
