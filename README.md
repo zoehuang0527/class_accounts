@@ -42,3 +42,11 @@ Firebase Authentication 使用 Google 登入。管理員的 Google 帳號要在 
 建置會使用 `scripts/platforms.json` 和職務表版本鎖指定的 Git 提交。同層工作目錄若有未提交內容，建置仍只讀取鎖定提交。
 
 GitHub Actions 在每次推送或提出合併請求時執行 `npm run verify:release`。本機亦可執行同一指令。測試涵蓋各入口、訪客與家長權限、穩定學生 ID、換座號、封存、原帳號失效與新生的空白紀錄。
+
+## 班級測試站
+
+[測試站](https://classroom-cloud-7338a.web.app/) 使用 Classroom Cloud 的 Hosting 與 Google 登入。班級測試資料寫入 `classAccountsQa_` 開頭的專用 Firestore 集合，與同專案原有的 Classroom Cloud 資料分開。正式班級仍使用原本的 Firebase 專案。
+
+管理員登入後，從「重設測試資料」預覽各平台的刪除與復原項目。確認後恢復 36 位虛構學生與預設觀看權限。測試管理員和 Firebase Authentication 帳號會保留，測試申請與綁定會清除，可用原帳號重新送出申請。家長與學生流程各用不同於管理員的 Google 帳號測試。
+
+`npm run test:qa` 在本機模擬器驗證測試資料清理。`npm run deploy:qa` 固定部署到 Classroom Cloud，合併既有規則與測試區規則，並補齊缺少的測試名冊、權限和目前 Firebase CLI 帳號的測試管理員文件。

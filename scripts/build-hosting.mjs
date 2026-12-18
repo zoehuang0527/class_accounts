@@ -4,11 +4,13 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { adaptPlatform, adaptRoleBoard } from './platform-adapters.mjs';
+import { prepareTestHosting, validateTestProject } from './test-site.mjs';
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const platforms = json('./platforms.json');
-const output = resolve(project, '.firebase/class-accounts-hosting');
+const testProject = process.argv[2] === '--test-project' ? validateTestProject(process.argv[3]) : '';
+const output = resolve(project, testProject ? '.firebase/class-accounts-testing/site' : '.firebase/class-accounts-hosting');
 const scratch = mkdtempSync(resolve(tmpdir(), 'class-platform-build-'));
 mkdirSync(resolve(project, '.firebase'), { recursive: true });
 const staged = mkdtempSync(resolve(project, '.firebase/class-accounts-hosting-'));
@@ -45,6 +47,7 @@ try {
     copyPlatform(name, folder, target);
     adaptPlatform(target, name);
   }
+  if (testProject) prepareTestHosting(project, staged, testProject);
   rmSync(output, {recursive: true, force: true});
   renameSync(staged, output);
 } finally {
