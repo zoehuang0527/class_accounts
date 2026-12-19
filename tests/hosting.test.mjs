@@ -4,9 +4,22 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { platformPath, portalPath } from '../public/platforms.js';
+import { canUseFeature, features, platformPath, portalPath } from '../public/platforms.js';
 import { publicationStatus } from '../public/batch-publish.js';
 import { dateInTaipei, homepageEntries } from '../public/homepage.js';
+
+test('portal and sidebar use the same role, approval and student-binding checks', () => {
+  const policy = {guest: {contact: true, homework: true, messageboard: true},
+    parent: {contact: true, homework: true, semester: true}, student: {score: true}};
+  const visible = account => features.map(([id]) => id).filter(id => canUseFeature(id, {...account, policy}));
+  assert.deepEqual(visible({}), ['contact']);
+  assert.deepEqual(visible({admin: true, user: {}}), features.map(([id]) => id));
+  assert.deepEqual(visible({user: {}, application: {role: 'parent', status: 'pending'}}), []);
+  assert.deepEqual(visible({user: {}, application: {role: 'parent', status: 'approved'}}), ['contact']);
+  assert.deepEqual(visible({user: {}, application: {role: 'parent', status: 'approved', studentId: 'seat-1'}}),
+    ['contact', 'homework', 'semester']);
+  assert.deepEqual(visible({user: {}, application: {role: 'student', status: 'approved', studentId: 'seat-1'}}), ['score']);
+});
 
 test('homepage uses Taipei dates and only shows upcoming items the account may view', () => {
   const today = dateInTaipei(Date.parse('2026-12-14T16:00:00Z'));
@@ -44,6 +57,13 @@ test('the locked build keeps eight routes and the original role deployment entry
   assert.equal(platformPath('messageboard', false), '/platforms/messageboard/');
   assert.match(readFileSync('.firebase/class-accounts-hosting/platform-entry.js', 'utf8'), /back.textContent = '回班級首頁'/);
   assert.match(readFileSync('.firebase/class-accounts-hosting/roles/index.html', 'utf8'), /href="\/">回班級首頁<\/a>/);
+  for (const [path, platform] of [['/index.html', 'home'], ['/roles/index.html', 'role']]) {
+    const index = readFileSync('.firebase/class-accounts-hosting' + path, 'utf8');
+    assert.ok(index.includes('data-class-nav="' + platform + '"'));
+    assert.ok(index.includes('src="/class-navigation.js"'));
+    assert.ok(index.includes('href="/class-topic.css"'));
+    assert.ok(index.includes('data-topic-hero="' + platform + '"'));
+  }
   for (const platform of platforms) {
     const url = platformPath(platform, true);
     assert.equal(url, '/platforms/' + platform + '/');
@@ -51,6 +71,9 @@ test('the locked build keeps eight routes and the original role deployment entry
     const index = readFileSync('.firebase/class-accounts-hosting' + url + 'index.html', 'utf8');
     assert.ok(index.includes('data-platform="' + platform + '"'));
     assert.ok(index.includes('src="/platform-entry.js"'));
+    assert.ok(index.includes('data-class-nav="' + platform + '"'));
+    assert.ok(index.includes('src="/class-navigation.js"'));
+    assert.ok(index.includes('data-topic-hero="' + (['award', 'attendance'].includes(platform) ? 'native' : platform) + '"'));
   }
   const attendanceRoot = '.firebase/class-accounts-hosting/platforms/attendance/';
   const attendanceStorage = readFileSync(attendanceRoot + 'storage.js', 'utf8');

@@ -1,22 +1,9 @@
-import { platformPath } from './platforms.js';
+import { canUseFeature, features, personal, platformPath, portalPath, requiresBinding } from './platforms.js';
 import { mountBatchPublisher, publicationStatus } from './batch-publish.js';
 import { dateInTaipei, homepageEntries } from './homepage.js';
 import { mountFamilySemester, mountSemesterEditor } from './semester-ui.js';
 
-const features = [
-  ['contact', '聯絡簿', '查看班級通知與聯絡事項。', '週五請帶閱讀紀錄本。'],
-  ['score', '成績查詢', '查閱個人評量結果。', '國語小考：已完成。'],
-  ['homework', '作業查詢', '查閱個人的作業繳交進度。'],
-  ['messageboard', '留言板', '登入並獲准後查看與發表留言。'],
-  ['attendance', '出缺席', '查看個人出缺席紀錄。', '本週出席紀錄：全勤。'],
-  ['award', '班級獎勵', '查看個人獎勵紀錄。', '閱讀任務：獲得 1 點。'],
-  ['chart', '座位表', '查看班級座位配置。', '範例座位：靠窗第一排。'],
-  ['role', '班級職務', '查看班級分工與職務。', '本週圖書股長負責整理書架。'],
-  ['semester', '學習歷程總結', '查看已發布的學期摘要與評語。'],
-];
-const personalFeatures = features.filter(([id]) => ['score', 'homework', 'attendance', 'award'].includes(id));
-const personal = id => personalFeatures.some(([key]) => key === id);
-const requiresBinding = id => personal(id) || id === 'semester';
+const personalFeatures = features.filter(([id]) => personal(id));
 const portalFeatures = () => demoMode ? features.filter(([id]) => id !== 'semester') : features;
 const roleNames = { guest: '訪客', parent: '家長', student: '學生', admin: '管理員' };
 const statusNames = { pending: '待審核', approved: '已核准', rejected: '未通過', revoked: '已撤銷', archived: '已封存' };
@@ -66,7 +53,10 @@ let semesterAccess;
 let recordLoad = 0;
 let editingApplication;
 let policyReady = false;
-let requestedPlatform = new URLSearchParams(location.search).get('platform');
+const pagePlatform = new URLSearchParams(location.search).get('platform');
+const usesSidebar = document.body.dataset.classNav === 'home';
+const main = document.querySelector('main');
+let requestedPlatform = pagePlatform;
 let routeNotice = false;
 let openRoster = location.hash === '#student-roster';
 let homeScope;
@@ -101,11 +91,7 @@ function identity(state) {
 
 function access(id, state = current()) {
   if (demoMode && id === 'semester') return false;
-  if (state.admin) return true;
-  if (!state.user) return id !== 'messageboard' && !requiresBinding(id) && state.policy.guest[id] === true;
-  const application = state.applications[state.user.uid];
-  return application?.status === 'approved' && state.policy[application.role]?.[id] === true &&
-    (!requiresBinding(id) || Boolean(application.studentId));
+  return canUseFeature(id, {...state, application: state.applications[state.user?.uid]});
 }
 
 function notice(message) {
@@ -645,12 +631,21 @@ function openFeature(id) {
   if (!access(id)) return;
   $('feature-content').classList.remove('record-content');
   const state = current();
+  const destination = platformPath(id, state.admin);
+  const inlinePage = usesSidebar && !demoMode && !destination;
+  if (inlinePage && id !== pagePlatform) {
+    location.assign(portalPath(id));
+    return;
+  }
   if (state.admin && id === 'semester') {
+    if (inlinePage) {
+      activeFeature = id;
+      main.dataset.featurePage = 'semester-admin';
+    }
     $('semester-tools').focus();
     $('semester-tools').scrollIntoView();
     return;
   }
-  const destination = platformPath(id, state.admin);
   if (destination && !demoMode) {
     window.location.assign(destination);
     return;
@@ -717,7 +712,12 @@ function openFeature(id) {
       featureSubscription = backend.watchPosts(renderPosts, reportReadError);
     }
   }
-  $('feature-dialog').showModal();
+  if (inlinePage) {
+    main.dataset.featurePage = id;
+    $('feature-dialog').show();
+    $('feature-title').tabIndex = -1;
+    $('feature-title').focus();
+  } else $('feature-dialog').showModal();
 }
 
 function renderShared(id, content) {
@@ -902,7 +902,7 @@ function render() {
   const state = current();
   if (activeFeature && (!access(activeFeature, state) ||
     (activeStudent && activeStudent !== state.applications[state.user?.uid]?.studentId))) closeFeature();
-  if (activeFeature === 'semester') syncFamilySemester(state);
+  if (activeFeature === 'semester' && !state.admin) syncFamilySemester(state);
   const me = state.applications[state.user?.uid];
   $('identity').textContent = roleNames[identity(state)] + (me ? ' · ' + statusNames[me.status] : '');
   $('account').hidden = demoMode || !backend;
@@ -934,6 +934,7 @@ function render() {
 }
 
 function closeFeature() {
+  delete main.dataset.featurePage;
   activeFeature = undefined;
   activeStudent = undefined;
   semesterAccess = undefined;
@@ -951,6 +952,11 @@ function reportReadError(error) {
 
 $('feature-dialog').addEventListener('close', () => {
   if (!$('feature-dialog').open) closeFeature();
+});
+$('feature-dialog').querySelector('.dialog-close').addEventListener('submit', event => {
+  if (!main.dataset.featurePage) return;
+  event.preventDefault();
+  location.assign('/');
 });
 $('feature-grid').onclick = event => {
   const button = event.target.closest('button[data-feature]');
@@ -971,6 +977,7 @@ $('switch-mode').onclick = () => {
   closeFeature();
   editingApplication = undefined;
   demoMode = !demoMode;
+  if (usesSidebar) document.body.toggleAttribute('data-sidebar-demo', demoMode);
   $('management').replaceChildren();
   $('application').replaceChildren();
   notice(demoMode ? '示範操作只儲存在這個瀏覽器。' : '');

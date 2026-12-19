@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,37 @@ function copyPlatform(name, {repository, revision}, target) {
   console.log('Packaged class_' + name + ' at ' + revision);
 }
 
+const topicHeadings = {
+  home: '<section class="page-heading">',
+  role: '<section class="hero" aria-labelledby="page-title">',
+  contact: '<section class="intro" aria-labelledby="page-title">',
+  score: '<div class="page-heading">',
+  homework: '<div class="page-heading">',
+  chart: '<div class="page-title">',
+  messageboard: '<section class="page-heading" aria-labelledby="board-title">',
+  attendance: '<section class="hero" aria-labelledby="page-title">',
+  award: '<section class="overview" aria-labelledby="overview-title">',
+};
+
+function addProductionDesign(path, platform) {
+  const file = resolve(staged, path);
+  const source = readFileSync(file, 'utf8');
+  const heading = topicHeadings[platform];
+  if (!source.includes(heading)) throw new Error('Missing topic heading for ' + platform);
+  const theme = ['attendance', 'award'].includes(platform) ? 'native' : platform;
+  let html = source
+    .replace('</head>', '  <link rel="stylesheet" href="/class-navigation.css">\n' +
+      '  <link rel="stylesheet" href="/class-topic.css">\n' +
+      '  <script type="module" src="/class-navigation.js"></script>\n</head>')
+    .replace(/<body(?=[ >])/, '<body data-class-nav="' + platform + '"')
+    .replace(heading, heading.slice(0, -1) + ' data-topic-hero="' + theme + '">');
+  if (platform === 'home') {
+    html = html.replace(/^(      <form method="dialog" class="dialog-close">.*<\/form>\n      <h2 id="feature-title"><\/h2>)$/m,
+      '      <header class="feature-heading" data-topic-hero="feature">\n$1\n      </header>');
+  }
+  writeFileSync(file, html);
+}
+
 try {
   cpSync(resolve(project, 'public'), staged, { recursive: true });
   const roles = resolve(staged, 'roles');
@@ -48,6 +79,12 @@ try {
     adaptPlatform(target, name);
   }
   if (testProject) prepareTestHosting(project, staged, testProject);
+  else {
+    cpSync(resolve(project, 'navigation'), staged, {recursive: true});
+    addProductionDesign('index.html', 'home');
+    addProductionDesign('roles/index.html', 'role');
+    for (const name of Object.keys(platforms)) addProductionDesign('platforms/' + name + '/index.html', name);
+  }
   rmSync(output, {recursive: true, force: true});
   renameSync(staged, output);
 } finally {

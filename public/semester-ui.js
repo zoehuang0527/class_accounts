@@ -82,8 +82,8 @@ export function mountSemesterEditor(section, service, getState, dateLabel) {
   const panel = element('section');
   panel.id = 'semester-tools';
   panel.tabIndex = -1;
-  panel.innerHTML = '<h2 class="section-title">學期總結與一鍵評語</h2>' +
-    '<p>選擇統計期間。預覽包含出缺席、獎勵、繳交事項和評量。出缺席與獎勵採用目前登入教師的資料。</p>' +
+  panel.innerHTML = '<header class="semester-heading"><h2 class="section-title">學期總結與一鍵評語</h2>' +
+    '<p>選擇統計期間。預覽包含出缺席、獎勵、繳交事項和評量。出缺席與獎勵採用目前登入教師的資料。</p></header>' +
     '<form class="fields" data-period><label class="wide-field">學期名稱<input name="label" maxlength="60" required placeholder="例如第一學期"></label>' +
     '<label>開始日期<input name="start" type="date" required></label><label>結束日期<input name="end" type="date" required></label>' +
     '<button class="button primary" type="submit">預覽全班學期總結</button></form><p role="status"></p>' +

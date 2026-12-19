@@ -1,0 +1,84 @@
+body.has-class-navigation {
+  --class-nav-width: 11rem;
+  margin-inline-start: var(--class-nav-width);
+}
+
+#class-navigation {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 12;
+  width: var(--class-nav-width);
+  overflow: auto;
+  padding: 16px 10px;
+  border-right: 1px solid #d6e0eb;
+  background: #f3f7fc;
+  color: #172b46;
+  font: 600 .9rem/1.4 system-ui, sans-serif;
+}
+
+#class-navigation nav, #class-navigation ul { display: block; margin: 0; padding: 0; }
+#class-navigation ul { list-style: none; }
+#class-navigation a {
+  display: block;
+  margin-bottom: 3px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+#class-navigation a:hover { background: #e0eaf6; }
+#class-navigation a[aria-current="page"] {
+  border-inline-start-color: #284d74;
+  background: #dce9f7;
+  font-weight: 800;
+}
+#class-navigation a:focus-visible, #class-navigation button:focus-visible { outline: 2px solid #284d74; }
+#class-navigation > button { display: none; }
+body.has-class-navigation[data-sidebar-demo] { margin-inline-start: 0; }
+body[data-sidebar-demo] #class-navigation { display: none; }
+.has-class-navigation .central-platform-back[href="/"], .has-class-navigation #accounts-link { display: none; }
+.has-class-navigation[data-class-nav="attendance"] .sidebar { left: var(--class-nav-width); }
+
+main[data-feature-page]:not([data-feature-page="semester-admin"]) > :not(#feature-dialog):not(#notice),
+main[data-feature-page="semester-admin"] > :not(#management):not(#notice) { display: none; }
+main[data-feature-page="semester-admin"] > #management { margin-top: 0; }
+main[data-feature-page="semester-admin"] > #management > :not(#semester-tools) { display: none; }
+main[data-feature-page] #feature-dialog[open] {
+  position: static;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  body.has-class-navigation { --class-nav-width: 0px; }
+  #class-navigation {
+    position: sticky;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 6px 12px;
+    border: 0;
+    border-bottom: 1px solid #d6e0eb;
+  }
+  #class-navigation > button {
+    display: block;
+    min-height: 44px;
+    padding: 6px 12px;
+    border: 1px solid #b8cbdf;
+    border-radius: 6px;
+    color: inherit;
+    background: #fff;
+    font: inherit;
+  }
+  #class-navigation:not([data-open]) nav { display: none; }
+  #class-navigation ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #class-navigation a { min-height: 44px; }
+  #class-navigation nav { max-height: 60vh; overflow: auto; padding-top: 5px; }
+  .has-class-navigation[data-class-nav="attendance"] .sidebar { top: 57px; }
+}
+
+@media (max-width: 760px) {
+  .has-class-navigation[data-class-nav="attendance"] .sidebar { flex-wrap: wrap; }
+}

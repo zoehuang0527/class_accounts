@@ -236,22 +236,24 @@ export async function connect() {
     store.query(list(name), store.orderBy('at', 'desc'), store.limit(50)),
     snap => callback(snap.docs.map(doc => ({id: doc.id, ...doc.data()}))), error);
 
-  function watchPlatformAccount(user, platform, callback, error) {
+  function watchNavigationAccount(user, callback, error) {
     const values = {};
     const refs = {
-      admin: document('admins', user.email),
-      application: document('applications', user.uid),
       policy: permissions,
+      ...(user && {admin: document('admins', user.email), application: document('applications', user.uid)}),
     };
-    const stops = Object.entries(refs).map(([key, ref]) => store.onSnapshot(ref, {includeMetadataChanges: true}, snap => {
-      if (snap.metadata.fromCache) return;
-      values[key] = snap.data() || null;
+    const stops = Object.entries(refs).map(([key, ref]) => watchDocument(ref, data => {
+      values[key] = data;
       if (!Object.keys(refs).every(name => name in values)) return;
-      const application = values.application;
-      callback({admin: Boolean(values.admin), allowed: application?.status === 'approved' &&
-        values.policy?.[application.role]?.[platform] === true});
+      callback({user, admin: Boolean(values.admin), application: values.application, policy: values.policy});
     }, error));
     return () => stops.forEach(stop => stop());
+  }
+
+  function watchPlatformAccount(user, platform, callback, error) {
+    return watchNavigationAccount(user, ({admin, application, policy}) => {
+      callback({admin, allowed: application?.status === 'approved' && policy?.[application.role]?.[platform] === true});
+    }, error);
   }
 
   function watchShared(id, callback, error) {
@@ -271,7 +273,7 @@ export async function connect() {
   return {
     watchUser: callback => authApi.onAuthStateChanged(auth, callback),
     semesters: semesterStorage(store, db, watchDocument),
-    watchPlatformAccount, watchShared,
+    watchNavigationAccount, watchPlatformAccount, watchShared,
     signIn: () => authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider()),
     signOut: () => authApi.signOut(auth),
     isAdmin: async email => (await store.getDoc(document('admins', email))).exists(),

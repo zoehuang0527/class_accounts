@@ -1,0 +1,80 @@
+/* The original attendance and reward banners supply the visual reference. */
+:is([data-topic-hero], .semester-heading):not([data-topic-hero="native"]) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  box-sizing: border-box;
+  min-height: 136px;
+  padding: clamp(17px, 3vw, 32px);
+  border: 0;
+  border-radius: 16px;
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 92% 15%, #8fb9f337 0%, transparent 58%),
+    linear-gradient(117deg, var(--topic-start, #172b46), var(--topic-end, #365b84));
+  box-shadow: 0 8px 24px #172b461c;
+}
+
+:is([data-topic-hero], .semester-heading):not([data-topic-hero="native"])::before {
+  position: absolute;
+  inset: -78% -110px auto auto;
+  z-index: -1;
+  width: min(500px, 74%);
+  aspect-ratio: 1;
+  border: 1px solid #fff3;
+  border-radius: 50%;
+  box-shadow: 0 0 0 24px #fff1, 0 0 0 49px #ffffff0c;
+  pointer-events: none;
+  content: "";
+}
+
+[data-topic-hero="contact"], [data-topic-hero="messageboard"],
+main[data-feature-page="contact"] [data-topic-hero="feature"] { --topic-start: #123339; --topic-end: #24676e; }
+[data-topic-hero="score"], [data-topic-hero="homework"],
+main:is([data-feature-page="score"], [data-feature-page="homework"]) [data-topic-hero="feature"] {
+  --topic-start: #232c57; --topic-end: #465b9b;
+}
+[data-topic-hero="chart"], [data-topic-hero="role"],
+main:is([data-feature-page="chart"], [data-feature-page="award"]) [data-topic-hero="feature"] {
+  --topic-start: #173930; --topic-end: #32705d;
+}
+#semester-tools > .semester-heading, main[data-feature-page="semester"] [data-topic-hero="feature"] {
+  --topic-start: #30284f; --topic-end: #624982;
+}
+
+[data-topic-hero]:not([data-topic-hero="native"]) {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+[data-topic-hero]:not([data-topic-hero="native"]) :is(h1, #feature-title),
+#semester-tools > .semester-heading h2 {
+  margin: 0;
+  color: inherit;
+  font-size: clamp(1.5rem, 3.2vw, 2.35rem);
+  line-height: 1.2;
+}
+[data-topic-hero]:not([data-topic-hero="native"]) p,
+#semester-tools > .semester-heading p {
+  margin: 8px 0 0;
+  color: #eef4ff;
+  line-height: 1.55;
+}
+[data-topic-hero="feature"], #semester-tools > .semester-heading { margin-bottom: 18px; }
+[data-topic-hero="feature"]:not([data-topic-hero="native"]) { min-height: 105px; }
+[data-topic-hero="feature"] form { margin-inline-start: 14px; }
+[data-topic-hero="feature"] button { margin-top: -2px; }
+[data-topic-hero]:not([data-topic-hero="native"]) button.primary {
+  border: 1px solid #dbe6f4;
+  background: #f5f8fd;
+  color: #172b46;
+}
+[data-topic-hero]:not([data-topic-hero="native"]) button.primary:hover { background: #dce9f7; }
+[data-topic-hero="role"] .metrics dt { color: #eef4ff; }
+
+@media (max-width: 520px) {
+  [data-topic-hero]:not([data-topic-hero="native"]) { gap: 12px; min-height: 120px; }
+  [data-topic-hero="chart"] .summary { max-width: 100%; }
+  [data-topic-hero="chart"] .summary div { min-width: 0; flex: 1 1 auto; }
+  [data-topic-hero="feature"]:not([data-topic-hero="native"]) { min-height: 92px; }
+}
