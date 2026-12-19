@@ -315,7 +315,9 @@ function renderManagement(state) {
     }
   }
   renderRecords(state);
-  if (!demoMode && !$('semester-tools')) mountSemesterEditor(section, backend.semesters, current, dateLabel);
+  if (!demoMode && (!usesSidebar || pagePlatform === 'semester') && !$('semester-tools')) {
+    mountSemesterEditor(section, backend.semesters, current, dateLabel);
+  }
   renderHistory(state);
   if (openRoster) {
     openRoster = false;
