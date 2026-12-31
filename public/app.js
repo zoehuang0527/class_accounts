@@ -879,9 +879,16 @@ function renderHome(state) {
     me?.status === 'pending' ? '審核通過後，開放的功能會顯示在這裡。' : '目前沒有開放給你使用的班級功能。';
   const grid = $('feature-grid');
   updateMarkup(grid, available.map(([id, label, description]) => {
+    const hasFreshness = studentId && personal(id);
+    if (usesSidebar) {
+      return '<button class="feature-link" type="button" data-feature="' + id + '" aria-labelledby="label-' + id + '"' +
+        (hasFreshness ? ' aria-describedby="freshness-' + id + '"' : '') + '>' +
+        '<span id="label-' + id + '">' + label + '</span>' +
+        (hasFreshness ? '<span class="record-freshness" id="freshness-' + id + '"></span>' : '') + '</button>';
+    }
     const action = state.admin && requiresBinding(id) ? '管理' : '查看';
     return '<article class="feature card"><h3>' + label + '</h3><p class="feature-description">' + description + '</p>' +
-      (studentId && personal(id) ? '<div class="record-freshness" id="freshness-' + id + '"></div>' : '') +
+      (hasFreshness ? '<div class="record-freshness" id="freshness-' + id + '"></div>' : '') +
       '<button class="button secondary" data-feature="' + id + '">' + action + label + '</button></article>';
   }).join(''));
   if (studentId) {

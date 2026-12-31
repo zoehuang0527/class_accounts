@@ -65,6 +65,9 @@ test('the locked build keeps eight routes and the original role deployment entry
     assert.ok(index.includes('href="/class-topic.css"'));
     assert.ok(index.includes('data-topic-hero="' + platform + '"'));
   }
+  const home = readFileSync('.firebase/class-accounts-hosting/index.html', 'utf8');
+  assert.match(home, /href="\/class-home.css"/);
+  assert.match(home, /class="home-overview"[\s\S]*?id="features"[\s\S]*?id="today-panel"/);
   for (const platform of platforms) {
     const url = platformPath(platform, true);
     assert.equal(url, '/platforms/' + platform + '/');

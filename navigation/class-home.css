@@ -1,0 +1,89 @@
+#jump-to-features { display: none; }
+
+.home-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.home-overview #features,
+.home-overview #today-panel {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: none;
+}
+.home-overview :is(#features-heading, .section-heading) { margin: 0 0 8px; }
+.home-overview :is(#features-heading, #today-heading) { font-size: 1.1rem; }
+.home-overview #feature-empty { margin: 0; color: var(--muted); font-size: .9rem; }
+
+.home-overview .feature-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 6px;
+}
+.feature-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 44px;
+  padding: 7px 9px;
+  border: 1px solid var(--control-line);
+  border-radius: 7px;
+  color: var(--snow-action);
+  background: var(--control-bg);
+  font-size: .92rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: start;
+}
+.feature-link::after {
+  grid-row: 1;
+  grid-column: 2;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 2px;
+  border-block-start: 1.5px solid;
+  border-inline-end: 1.5px solid;
+  transform: rotate(45deg);
+  content: "";
+}
+.feature-link:hover { background: #e4f2f7; }
+.feature-link .record-freshness {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  font-size: .74rem;
+  font-weight: 500;
+}
+.feature-link .publication-badge { padding: 1px 5px; font-size: inherit; }
+
+.home-overview .permissions { margin-top: 4px; font-size: .84rem; }
+.home-overview .permissions summary { padding-block: 5px; }
+.home-overview #today-content { gap: 8px 12px; font-size: .86rem; }
+.home-overview #today-content h3 { font-size: .9rem; }
+.home-overview #today-content :is(p, ul) { margin-top: 3px; }
+.home-overview #today-content li { grid-template-columns: 2.7em 1fr; gap: 6px; padding-block: 4px; }
+.home-overview #today-content small { display: inline; margin-inline-end: 5px; }
+
+body[data-class-nav="home"] .admin-shortcuts { gap: 6px; margin-bottom: 8px; }
+body[data-class-nav="home"] :is(.admin-shortcuts, .home-footer, #today-panel) .button {
+  min-height: 34px;
+  padding: 4px 9px;
+  font-size: .84rem;
+}
+body[data-class-nav="home"] main:not([data-feature-page]) > :is(#management, .home-footer) { margin-top: 12px; }
+body[data-class-nav="home"] main:not([data-feature-page]) > :is(#application, #management) { padding: 12px; margin-bottom: 10px; }
+
+@media (min-width: 900px) {
+  .home-overview:has(#today-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}

@@ -64,6 +64,10 @@ function addProductionDesign(path, platform) {
     .replace(toolbar, header => header.slice(0, -1) + ' data-class-toolbar>')
     .replace(heading, heading.slice(0, -1) + ' data-topic-hero="' + platform + '">');
   if (platform === 'home') {
+    html = html.replace('</head>', '  <link rel="stylesheet" href="/class-home.css">\n</head>');
+    const overview = /    (<section id="today-panel"[\s\S]*?<\/section>)\n    (<section id="features"[\s\S]*?<\/section>)/;
+    if (!overview.test(html)) throw new Error('Missing homepage overview panels');
+    html = html.replace(overview, '    <div class="home-overview">\n    $2\n    $1\n    </div>');
     html = html.replace(/^(      <form method="dialog" class="dialog-close">.*<\/form>\n      <h2 id="feature-title"><\/h2>)$/m,
       '      <header class="feature-heading" data-topic-hero="feature">\n$1\n      </header>');
   }
