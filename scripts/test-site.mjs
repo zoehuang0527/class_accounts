@@ -85,6 +85,9 @@ export function prepareTestHosting(projectRoot, site, projectId) {
     const path = resolve(site, file);
     writeFileSync(path, transform(readFileSync(path, 'utf8')));
   };
+  for (const file of readdirSync(site, {recursive: true}).filter(file => file.endsWith('index.html'))) {
+    edit(file, source => source.replace('<body data-class-nav=', '<body data-class-test data-class-nav='));
+  }
   for (const file of ['roles/app.js', 'platforms/homework/app.js', 'platforms/score/app.js']) {
     edit(file, source => source.replaceAll(production, projectId));
   }

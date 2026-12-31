@@ -49,7 +49,7 @@ const topicHeadings = {
   award: '<section class="overview" aria-labelledby="overview-title">',
 };
 
-function addProductionDesign(path, platform) {
+function addClassDesign(path, platform) {
   const file = resolve(staged, path);
   const source = readFileSync(file, 'utf8');
   const heading = topicHeadings[platform];
@@ -111,13 +111,11 @@ try {
     copyPlatform(name, folder, target);
     adaptPlatform(target, name);
   }
+  cpSync(resolve(project, 'navigation'), staged, {recursive: true});
+  addClassDesign('index.html', 'home');
+  addClassDesign('roles/index.html', 'role');
+  for (const name of Object.keys(platforms)) addClassDesign('platforms/' + name + '/index.html', name);
   if (testProject) prepareTestHosting(project, staged, testProject);
-  else {
-    cpSync(resolve(project, 'navigation'), staged, {recursive: true});
-    addProductionDesign('index.html', 'home');
-    addProductionDesign('roles/index.html', 'role');
-    for (const name of Object.keys(platforms)) addProductionDesign('platforms/' + name + '/index.html', name);
-  }
   rmSync(output, {recursive: true, force: true});
   renameSync(staged, output);
 } finally {

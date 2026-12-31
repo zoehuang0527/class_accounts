@@ -12,6 +12,12 @@ menu.id = 'class-navigation';
 menu.setAttribute('aria-label', '班級快捷欄');
 menu.innerHTML = '<ul id="class-links"></ul>';
 toolbarInner.prepend(menu);
+if (body.hasAttribute('data-class-test')) {
+  const label = document.createElement('span');
+  label.className = 'class-test-label';
+  label.textContent = '測試環境';
+  toolbarInner.append(label);
+}
 body.classList.add('has-class-navigation');
 const list = menu.querySelector('ul');
 let lastLinks;

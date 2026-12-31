@@ -1,11 +1,6 @@
 import { projectId } from './project.js';
 import { openTestReset } from './reset.js';
 
-const banner = document.createElement('p');
-banner.className = 'notice';
-banner.textContent = '測試環境｜請使用測試帳號與虛構學生資料。';
-document.querySelector('main').prepend(banner);
-
 const response = await fetch('/__/firebase/init.json', {cache: 'no-store'});
 const config = response.ok && await response.json();
 if (config?.projectId === projectId) {
@@ -37,7 +32,7 @@ function mountReset(service) {
     '<div data-preview hidden></div><form class="fields" hidden>' +
     '<label>輸入「重設測試資料」確認<input name="confirmation" required autocomplete="off"></label>' +
     '<button class="button primary" type="submit" disabled>確認重設</button></form><p role="status"></p>';
-  document.getElementById('admin-shortcuts').after(section);
+  document.querySelector('.home-overview').after(section);
   const previewButton = section.querySelector('button');
   const table = section.querySelector('[data-preview]');
   const form = section.querySelector('form');

@@ -96,6 +96,16 @@ body[data-class-nav="attendance"] .main-area { margin-inline-start: 0; }
   white-space: nowrap;
 }
 [data-class-toolbar] .mode-chip { background: #2b4663; border-color: #46627d; }
+.class-test-label {
+  padding: 3px 7px;
+  border: 1px solid #e8c983;
+  border-radius: 5px;
+  background: #fff0cc;
+  color: #523d13;
+  font-size: .76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
 [data-sidebar-demo] #class-navigation { display: none; }
 .has-class-navigation .central-platform-back[href="/"],
 .has-class-navigation .central-platform-back[href="/#student-roster"],

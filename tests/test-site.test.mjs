@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as sdk from 'firebase/firestore';
 import { deleteApp, initializeApp } from 'firebase/app';
@@ -12,6 +13,18 @@ const [host, port] = emulator.split(':');
 const store = {...sdk, ...scopedReferences(sdk)};
 const documents = 'http://' + emulator + '/v1/projects/' + project + '/databases/(default)/documents';
 const headers = {authorization:'Bearer owner', 'content-type':'application/json'};
+
+test('QA includes the current class design and its own environment marker', () => {
+  const site = '.firebase/class-accounts-testing/site';
+  const home = readFileSync(site + '/index.html', 'utf8');
+  assert.match(home, /data-class-test data-class-nav="home"/);
+  assert.match(home, /href="\/class-home.css"/);
+  assert.match(home, /src="\/testing\/test-site.js"/);
+  const attendance = readFileSync(site + '/platforms/attendance/index.html', 'utf8');
+  assert.match(attendance, /data-class-test data-class-nav="attendance"/);
+  assert.match(attendance, /data-class-toolbar/);
+  assert.doesNotMatch(attendance, /class="sidebar"|https:\/\/class-accounts-zoe-20261206\.web\.app/);
+});
 
 function session(id) {
   const app = initializeApp({projectId: project, apiKey: 'test'}, id);
