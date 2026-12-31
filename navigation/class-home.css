@@ -73,6 +73,15 @@
 .home-overview #today-content li { grid-template-columns: 2.7em 1fr; gap: 6px; padding-block: 4px; }
 .home-overview #today-content small { display: inline; margin-inline-end: 5px; }
 
+.roster-layout { display: grid; align-items: start; gap: 12px; }
+.roster-layout .panel { min-width: 0; margin: 0; padding: 14px; }
+.roster-layout #roster-editor { scroll-margin-top: 8px; }
+.roster-layout #roster-editor h2 { margin-bottom: 8px; }
+#roster-history { margin-top: 12px; }
+#roster-history h2:first-child { margin-top: 0; }
+#roster-rows td:nth-child(2) { text-align: start; overflow-wrap: anywhere; }
+#roster-rows button { min-height: 36px; padding: 4px 10px; }
+
 body[data-class-nav="home"] .admin-shortcuts { gap: 6px; margin-bottom: 8px; }
 body[data-class-nav="home"] :is(.admin-shortcuts, .home-footer, #today-panel) .button {
   min-height: 34px;
@@ -83,6 +92,11 @@ body[data-class-nav="home"] main:not([data-feature-page]) > :is(#management, .ho
 body[data-class-nav="home"] main:not([data-feature-page]) > :is(#application, #management) { padding: 12px; margin-bottom: 10px; }
 
 @media (min-width: 900px) {
+  .roster-layout { grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr); }
+  .roster-layout #roster-editor {
+    position: sticky;
+    top: calc(var(--class-toolbar-height, 44px) + 8px);
+  }
   .home-overview:has(#today-panel:not([hidden])) {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }

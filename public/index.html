@@ -57,6 +57,27 @@
       </details>
     </section>
     <section id="management" class="panel" hidden></section>
+    <div id="roster-page" hidden>
+      <section data-topic-hero="roster">
+        <h1>學生名單</h1>
+      </section>
+      <p id="roster-access" role="status"></p>
+      <div id="roster-content" hidden>
+        <div class="roster-layout">
+          <section class="panel" id="roster-editor" aria-label="編輯名冊"></section>
+          <section class="panel" aria-labelledby="roster-list-title">
+            <h2 id="roster-list-title">座號與姓名</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th scope="col">座號</th><th scope="col">姓名</th><th scope="col">操作</th></tr></thead>
+                <tbody id="roster-rows"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <section class="panel" id="roster-history" aria-label="封存與操作紀錄"></section>
+      </div>
+    </div>
     <footer class="home-footer"><button class="button secondary" id="switch-mode">開啟免登入示範</button></footer>
     <dialog id="feature-dialog" aria-labelledby="feature-title">
       <form method="dialog" class="dialog-close"><button aria-label="關閉視窗">✕</button></form>

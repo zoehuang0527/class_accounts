@@ -9,7 +9,7 @@ back.href = '/';
 back.textContent = '回班級首頁';
 back.className = 'central-platform-back';
 const rosterLink = document.createElement('a');
-rosterLink.href = '/#student-roster';
+rosterLink.href = portalPath('roster');
 rosterLink.textContent = '管理共用學生名冊';
 rosterLink.className = 'central-platform-back';
 

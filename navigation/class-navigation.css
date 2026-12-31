@@ -108,7 +108,7 @@ body[data-class-nav="attendance"] .main-area { margin-inline-start: 0; }
 }
 [data-sidebar-demo] #class-navigation { display: none; }
 .has-class-navigation .central-platform-back[href="/"],
-.has-class-navigation .central-platform-back[href="/#student-roster"],
+.has-class-navigation .central-platform-back[href="/?platform=roster"],
 .has-class-navigation #accounts-link { display: none; }
 
 main[data-feature-page]:not([data-feature-page="semester-admin"]) > :not(#feature-dialog):not(#notice),
@@ -130,6 +130,7 @@ main[data-feature-page] #feature-dialog[open] {
   background: transparent;
 }
 main[data-feature-page] .dialog-close { display: none; }
+main[data-roster-page] > :not(#roster-page, #notice) { display: none; }
 
 [data-class-nav="award"] #nav {
   margin: 0 0 12px;
