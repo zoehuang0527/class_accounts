@@ -643,9 +643,11 @@ function openFeature(id) {
     if (inlinePage) {
       activeFeature = id;
       main.dataset.featurePage = 'semester-admin';
+      $('semester-tools').focus({preventScroll: true});
+    } else {
+      $('semester-tools').focus();
+      $('semester-tools').scrollIntoView();
     }
-    $('semester-tools').focus();
-    $('semester-tools').scrollIntoView();
     return;
   }
   if (destination && !demoMode) {
@@ -965,6 +967,12 @@ $('feature-grid').onclick = event => {
   if (button) openFeature(button.dataset.feature);
 };
 $('open-contact').onclick = () => openFeature('contact');
+if (usesSidebar && !pagePlatform) {
+  window.addEventListener('hashchange', () => {
+    openRoster = location.hash === '#student-roster';
+    if (openRoster) renderManagement(current());
+  });
+}
 $('pending-applications').onclick = () => {
   $('review-search').value = '';
   $('review-status').value = 'pending';

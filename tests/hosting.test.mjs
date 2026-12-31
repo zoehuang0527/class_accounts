@@ -60,6 +60,7 @@ test('the locked build keeps eight routes and the original role deployment entry
   for (const [path, platform] of [['/index.html', 'home'], ['/roles/index.html', 'role']]) {
     const index = readFileSync('.firebase/class-accounts-hosting' + path, 'utf8');
     assert.ok(index.includes('data-class-nav="' + platform + '"'));
+    assert.match(index, /<header class="(?:site-header|topbar)" data-class-toolbar>/);
     assert.ok(index.includes('src="/class-navigation.js"'));
     assert.ok(index.includes('href="/class-topic.css"'));
     assert.ok(index.includes('data-topic-hero="' + platform + '"'));
@@ -72,10 +73,17 @@ test('the locked build keeps eight routes and the original role deployment entry
     assert.ok(index.includes('data-platform="' + platform + '"'));
     assert.ok(index.includes('src="/platform-entry.js"'));
     assert.ok(index.includes('data-class-nav="' + platform + '"'));
+    assert.match(index, /<header class="(?:site-header|topbar)" data-class-toolbar>/);
     assert.ok(index.includes('src="/class-navigation.js"'));
-    assert.ok(index.includes('data-topic-hero="' + (['award', 'attendance'].includes(platform) ? 'native' : platform) + '"'));
+    assert.ok(index.includes('data-topic-hero="' + platform + '"'));
   }
+  const awardPage = readFileSync('.firebase/class-accounts-hosting/platforms/award/index.html', 'utf8');
+  assert.match(awardPage, /data-topic-hero="award"[\s\S]*?<nav id="nav"[\s\S]*?<div id="roster"/);
   const attendanceRoot = '.firebase/class-accounts-hosting/platforms/attendance/';
+  const attendancePage = readFileSync(attendanceRoot + 'index.html', 'utf8');
+  assert.doesNotMatch(attendancePage, /class="sidebar"|id="(?:roster|daily)-nav"/);
+  assert.match(attendancePage, /<header class="topbar" data-class-toolbar>[\s\S]*?id="sign-out"[\s\S]*?<\/header>/);
+  assert.doesNotMatch(readFileSync(attendanceRoot + 'app.js', 'utf8'), /'(?:roster|daily)-nav'/);
   const attendanceStorage = readFileSync(attendanceRoot + 'storage.js', 'utf8');
   assert.match(attendanceStorage, /export async function openStorage/);
   assert.ok(attendanceStorage.includes("collection(db, 'students')"));

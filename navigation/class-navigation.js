@@ -3,30 +3,26 @@ import { canUseFeature, features, platformPath, portalPath } from './platforms.j
 
 const body = document.body;
 const query = new URLSearchParams(location.search).get('platform');
-const current = body.dataset.classNav === 'home' && query ? query : body.dataset.classNav;
-const menu = document.createElement('aside');
+const page = body.dataset.classNav === 'home' && query ? query : body.dataset.classNav;
+const rosterLink = '/#student-roster';
+const toolbar = document.querySelector('[data-class-toolbar]');
+const toolbarInner = toolbar.querySelector(':scope > :is(.header-inner, .header-content, .topbar-inner)') || toolbar;
+const menu = document.createElement('nav');
 menu.id = 'class-navigation';
-menu.innerHTML = '<button type="button" aria-expanded="false" aria-controls="class-links">班級快捷欄</button>' +
-  '<nav id="class-links" aria-label="班級快捷欄"><ul></ul></nav>';
-body.prepend(menu);
+menu.setAttribute('aria-label', '班級快捷欄');
+menu.innerHTML = '<ul id="class-links"></ul>';
+toolbarInner.prepend(menu);
 body.classList.add('has-class-navigation');
-const toggle = menu.querySelector('button');
 const list = menu.querySelector('ul');
 let lastLinks;
 
-toggle.onclick = () => {
-  const open = menu.toggleAttribute('data-open');
-  toggle.setAttribute('aria-expanded', String(open));
-};
-menu.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !menu.hasAttribute('data-open')) return;
-  menu.removeAttribute('data-open');
-  toggle.setAttribute('aria-expanded', 'false');
-  toggle.focus();
-});
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--class-toolbar-height', toolbar.offsetHeight + 'px');
+}).observe(toolbar);
 
 function render(account) {
   const links = [['home', '班級首頁', '/']];
+  if (account?.admin) links.push(['roster', '學生名單', rosterLink]);
   if (account) {
     for (const [id, label] of features) {
       if (canUseFeature(id, account)) links.push([id, label, platformPath(id, account.admin) || portalPath(id)]);
@@ -40,12 +36,25 @@ function render(account) {
     const link = document.createElement('a');
     link.href = href;
     link.textContent = label;
-    if (id === current) link.setAttribute('aria-current', 'page');
+    link.dataset.page = id;
     item.append(link);
     return item;
   }));
+  markCurrentPage();
 }
 
+function markCurrentPage() {
+  const roster = page === 'home' && location.hash === '#student-roster' && list.querySelector('[data-page="roster"]');
+  for (const link of list.querySelectorAll('a')) {
+    if (link === roster || (!roster && link.dataset.page === page)) {
+      link.setAttribute('aria-current', roster ? 'location' : 'page');
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  }
+}
+
+window.addEventListener('hashchange', markCurrentPage);
 render();
 try {
   const backend = await connect();

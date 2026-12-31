@@ -54,16 +54,45 @@ function addProductionDesign(path, platform) {
   const source = readFileSync(file, 'utf8');
   const heading = topicHeadings[platform];
   if (!source.includes(heading)) throw new Error('Missing topic heading for ' + platform);
-  const theme = ['attendance', 'award'].includes(platform) ? 'native' : platform;
+  const toolbar = /<header class="(?:site-header|topbar)">/;
+  if (!toolbar.test(source)) throw new Error('Missing toolbar for ' + platform);
   let html = source
     .replace('</head>', '  <link rel="stylesheet" href="/class-navigation.css">\n' +
       '  <link rel="stylesheet" href="/class-topic.css">\n' +
       '  <script type="module" src="/class-navigation.js"></script>\n</head>')
     .replace(/<body(?=[ >])/, '<body data-class-nav="' + platform + '"')
-    .replace(heading, heading.slice(0, -1) + ' data-topic-hero="' + theme + '">');
+    .replace(toolbar, header => header.slice(0, -1) + ' data-class-toolbar>')
+    .replace(heading, heading.slice(0, -1) + ' data-topic-hero="' + platform + '">');
   if (platform === 'home') {
     html = html.replace(/^(      <form method="dialog" class="dialog-close">.*<\/form>\n      <h2 id="feature-title"><\/h2>)$/m,
       '      <header class="feature-heading" data-topic-hero="feature">\n$1\n      </header>');
+  }
+  if (platform === 'award') {
+    const views = /      <nav id="nav"[^>]*>[\s\S]*?<\/nav>\n/;
+    const viewMarkup = html.match(views)?.[0];
+    const roster = '      <div id="roster" class="workspace">';
+    if (!viewMarkup || !html.includes(roster)) throw new Error('Missing award views or roster');
+    html = html.replace(views, '').replace(roster, () => viewMarkup + roster);
+  }
+  if (platform === 'attendance') {
+    const sidebar = /<aside class="sidebar"[^>]*>[\s\S]*?<\/aside>/;
+    const signOut = html.match(/<button id="sign-out"[^>]*>.*?<\/button>/)?.[0];
+    const account = '<span class="mode-chip" id="storage-mode">載入中</span>';
+    if (!sidebar.test(html) || !signOut || !html.includes(account)) {
+      throw new Error('Missing attendance sidebar or account controls');
+    }
+    html = html.replace(sidebar, '')
+      .replace(account, '<div class="attendance-account">' + account + signOut + '</div>');
+    const appFile = resolve(staged, path, '../app.js');
+    const app = readFileSync(appFile, 'utf8')
+      .replace(/^.*byId\('(?:daily|roster)-nav'\)\.disabled = .*\n/gm, '')
+      .replace(/^  const dailyNav = .*\n(?:  dailyNav\..*\n){2}/m, '')
+      .replace(/^byId\('daily-nav'\)\.addEventListener\([\s\S]*?^\}\);\n/m, '')
+      .replace(/^byId\('roster-nav'\)\.addEventListener\(.*\n/m, '');
+    if (app.includes("'daily-nav'") || app.includes("'roster-nav'")) {
+      throw new Error('Attendance app still depends on its original navigation');
+    }
+    writeFileSync(appFile, app);
   }
   writeFileSync(file, html);
 }
