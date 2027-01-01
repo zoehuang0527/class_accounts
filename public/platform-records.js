@@ -1,3 +1,4 @@
+import { dateInTerm, legacyTerm, termPath } from './school-terms.js';
 import { legacySeat, studentValue } from './student-links.js';
 
 const submission = {
@@ -29,16 +30,16 @@ export function gradeItems(feature, contact, linked, manual, archives) {
   ].sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
 }
 
-export async function personalDrafts(store, db, uid, feature, students) {
-  const entries = (...path) => platformEntries(store, db, ...path);
+export async function personalDrafts(store, db, uid, feature, students, term) {
+  const entries = (...path) => platformEntries(store, db, ...termPath(term?.id, ...path));
   const lines = new Map(students.map(student => [student.id, []]));
   if (feature === 'award') {
     const { classroomSnapshot, rosterFromStudents } = await import('./platforms/award/classroom.js');
     const path = ['classrooms', uid];
     const [balances, journal, roster] = await Promise.all([
       entries(...path, 'students'),
-      store.getDocsFromServer(store.query(store.collection(db, ...path, 'adjustments'), store.orderBy('createdAt', 'desc'))),
-      store.getDocFromServer(store.doc(db, ...path, 'settings', 'roster')),
+      store.getDocsFromServer(store.query(store.collection(db, ...termPath(term?.id, ...path, 'adjustments')), store.orderBy('createdAt', 'desc'))),
+      store.getDocFromServer(store.doc(db, ...termPath(term?.id, ...path, 'settings', 'roster'))),
     ]);
     const baseById = new Map(balances.map(item => [item.id, item.points]));
     // Old deployments could save an award under an independent ID. Only match
@@ -60,7 +61,10 @@ export async function personalDrafts(store, db, uid, feature, students) {
       if (lines.has(student.id)) lines.get(student.id).push('目前點數：' + student.points + ' 點');
     }
   } else if (feature === 'attendance') {
-    const [days, roster] = await Promise.all([entries('users', uid, 'days'), entries('users', uid, 'students')]);
+    const [days, roster] = await Promise.all([
+      entries('users', uid, 'days'),
+      !term || term.id === legacyTerm ? entries('users', uid, 'students') : [],
+    ]);
     const former = new Map(roster.map(item => [String(item.seat), item]));
     const daily = await Promise.all(days.map(async ({id}) => [id,
       new Map((await entries('users', uid, 'days', id, 'attendance')).map(item => [item.id, item]))]));
@@ -75,9 +79,9 @@ export async function personalDrafts(store, db, uid, feature, students) {
     }
   } else {
     const [contact, linked, manual, archives] = await Promise.all([
-      entries('entries'), entries(feature + 'ContactProgress'), entries(feature + 'ManualItems'), entries(feature + 'Archives'),
+      platformEntries(store, db, 'entries'), entries(feature + 'ContactProgress'), entries(feature + 'ManualItems'), entries(feature + 'Archives'),
     ]);
-    const source = gradeItems(feature, contact, linked, manual, archives);
+    const source = gradeItems(feature, contact.filter(item => dateInTerm(item.eventDate, term)), linked, manual, archives);
     for (const item of source) {
       for (const student of students) {
         const score = studentValue(item, 'scores', student);

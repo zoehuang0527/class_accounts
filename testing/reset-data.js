@@ -1,5 +1,5 @@
 // The first item is the Firestore collection path, the second is the preview category.
-export const resetCollections = [
+const baseCollections = [
   ['applications', '帳號申請與審核'], ['applications/{uid}/previous', '帳號申請與審核'],
   ['studentAccounts', '帳號申請與審核'], ['reviewEvents', '帳號申請與審核'],
   ['students', '名冊與封存'], ['studentArchives', '名冊與封存'],
@@ -17,7 +17,11 @@ export const resetCollections = [
   ['posts', '留言板'], ['sharedPosts', '留言板'], ['previewPosts', '留言板'], ['boardDeletedPosts', '留言板'],
   ['posts/{postId}/replies', '留言板'], ['posts/{postId}/replyAccounts', '留言板'],
   ['posts/{postId}/boardDeletedReplies', '留言板'],
+  ['schoolTermRosters', '學期設定'],
 ];
+const scopedCollections = baseCollections.filter(([path]) => /^(score|homework)|^users\/\{uid\}\/days|^classrooms\/\{uid\}\/|^students\/\{studentId\}\/records$/.test(path));
+export const resetCollections = [...baseCollections, ...scopedCollections.map(([path, category]) =>
+  ['schoolTerms/{schoolTerm}/' + path, category])];
 
 export const resetGroups = [...new Set(resetCollections.map(([path]) => path.split('/').at(-1)))];
 

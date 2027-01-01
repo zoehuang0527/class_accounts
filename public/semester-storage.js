@@ -1,6 +1,6 @@
 import { commentKeys, readSemesterSources, sectionLabels, summarizeStudent, summarySections } from './semester-summary.js';
 
-export function semesterStorage(store, db, watchDocument) {
+export function semesterStorage(store, db, watchDocument, schoolTerms) {
   const termPath = (id, term) => ['students', id, 'semesterSummaries', term];
   const termRef = (id, term) => store.doc(db, ...termPath(id, term));
   const draftRef = (id, term) => store.doc(db, 'students', id, 'semesterDrafts', term);
@@ -15,7 +15,7 @@ export function semesterStorage(store, db, watchDocument) {
   }
 
   async function preview(uid, students, period) {
-    const sources = await readSemesterSources(store, db, uid, period);
+    const sources = await readSemesterSources(store, db, uid, period, await schoolTerms?.read());
     return Promise.all(students.map(async student => {
       const [published, draft] = await Promise.all([data(termRef(student.id, period.id)), data(draftRef(student.id, period.id))]);
       const comments = published ? await Promise.all(commentKeys.map(key => data(sectionRef(student.id, period.id, key)))) : [];

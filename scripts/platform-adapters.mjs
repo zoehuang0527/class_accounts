@@ -45,6 +45,47 @@ export function adaptPlatform(root, platform) {
       "if (!response.ok) throw new Error('Firebase config unavailable');\n" +
       "export const firebaseConfig = await response.json();\n");
   }
+  if (platform === 'contact') {
+    edit(root, 'firebase.js', source =>
+      "import { platformTerm, termPath } from '/school-terms.js';\n" +
+      source.replace(/doc\(db, '((?:score|homework)(?:ContactProgress|Archives))', (id|archiveKey)\)/g,
+        "doc(db, ...termPath(platformTerm.id, '$1', $2))"));
+  }
+  if (platform === 'attendance') {
+    edit(root, 'storage.js', source =>
+      "import { platformTerm, termPath } from '/school-terms.js';\n" +
+      replace(source, "doc(db, 'users', uid, 'days', date)", "doc(db, ...termPath(platformTerm.id, 'users', uid, 'days', date))"));
+    edit(root, 'app.js', source => {
+      source = "import { platformTerm } from '/school-terms.js';\n" + source;
+      source = replace(source, "  byId('attendance-date').max = today;\n  if (followToday) selectDate(today);",
+        "  const last = platformTerm.end || platformTerm.before;\n" +
+        "  byId('attendance-date').max = last && last < today ? last : today;\n" +
+        "  if (platformTerm.start) byId('attendance-date').min = platformTerm.start;\n" +
+        "  if (followToday) selectDate(byId('attendance-date').max);");
+      source = replace(source, '  else selectDate(state.today);', "  else selectDate(byId('attendance-date').max);");
+      source = replace(source, 'date > state.today ||', "date > byId('attendance-date').max || date < byId('attendance-date').min ||");
+      source = replace(source, 'if (state.date !== state.today) selectDate(state.today);',
+        "if (state.date !== byId('attendance-date').max) selectDate(byId('attendance-date').max);");
+      source = replace(source, 'return state.date !== state.today || state.loadError', 'return !platformTerm.writable || state.date !== state.today || state.loadError');
+      return replace(source, "byId('history-add').hidden = !history ||", "byId('history-add').hidden = !platformTerm.writable || !history ||");
+    });
+  }
+  if (platform === 'award') {
+    edit(root, 'store.js', source => {
+      source = "import { platformTerm, termPath } from '/school-terms.js';\n" +
+        source.replace(/sdk\.(doc|collection)\(db, ('classrooms', uid, '[^']+'(?:, '[^']+')?)\)/g,
+          'sdk.$1(db, ...termPath(platformTerm.id, $2))');
+      source = replace(source, '      let base, roster, growth, records;', '      let base, roster, growth, records, fallbackRoster;');
+      source = replace(source, '          const shared = centralPortal ? await sharedStudents() : [];',
+        "          const shared = !platformTerm.writable\n" +
+        "            ? ((await sdk.getDocFromServer(sdk.doc(db, 'schoolTermRosters', platformTerm.id))).data()?.students || [])\n" +
+        "              .map(student => ({...student, seat:Number(student.seat)}))\n" +
+        "            : centralPortal ? await sharedStudents() : [];");
+      source = replace(source, '          await sdk.runTransaction(db, async transaction => {\n            const latest',
+        '          fallbackRoster = rosterFromStudents(start);\n          if (platformTerm.writable) await sdk.runTransaction(db, async transaction => {\n            const latest');
+      return replace(source, '          roster = snapshot.data();', '          roster = snapshot.data() ?? fallbackRoster;');
+    });
+  }
   if (platform === 'messageboard') {
     edit(root, 'firebase-board.js', source => replace(source, 'admin: token.claims.admin === true',
       "admin: (await getDocFromServer(doc(db, 'admins', token.claims.email))).exists()"));

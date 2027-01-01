@@ -2,6 +2,7 @@ import { canUseFeature, features, personal, platformPath, portalPath, requiresBi
 import { mountBatchPublisher, publicationStatus } from './batch-publish.js';
 import { dateInTaipei, homepageEntries } from './homepage.js';
 import { mountArchivedSemester, mountFamilySemester, mountSemesterEditor } from './semester-ui.js';
+import { blankCalendar, legacyTerm, nextSchoolTerm, termButtons, termContext, termUrl } from './school-terms.js';
 
 const personalFeatures = features.filter(([id]) => personal(id));
 const portalFeatures = () => demoMode ? features.filter(([id]) => id !== 'semester') : features;
@@ -53,7 +54,13 @@ let semesterAccess;
 let recordLoad = 0;
 let editingApplication;
 let policyReady = false;
-const pagePlatform = new URLSearchParams(location.search).get('platform');
+const params = new URLSearchParams(location.search);
+const pagePlatform = params.get('platform');
+const requestedTerm = params.get('term');
+let schoolCalendar = blankCalendar;
+let calendarReady = false;
+const activeSchoolTerm = () => termContext(schoolCalendar);
+const selectedSchoolTerm = () => termContext(schoolCalendar, requestedTerm);
 const usesSidebar = document.body.dataset.classNav === 'home';
 const rosterPage = pagePlatform === 'roster';
 if (!pagePlatform && location.hash === '#student-roster') location.replace(portalPath('roster'));
@@ -218,7 +225,7 @@ function reviewMarkup(application, uid, roster, occupancy) {
 
 function renderManagement(state) {
   const section = $('management');
-  section.hidden = !state.admin || !state.ready;
+  section.hidden = !state.admin || !state.ready || (!demoMode && !calendarReady);
   if (section.hidden) { section.replaceChildren(); return; }
   if (!$('permission-form')) {
     section.innerHTML = '<h2 id="review-heading" tabindex="-1">申請審核</h2><p>系統依座號帶入名冊。請確認申請人和學生的關係後再核准。每位學生限 1 個學生帳號、2 個家長帳號。</p>' +
@@ -319,12 +326,43 @@ function renderManagement(state) {
     }
   }
   if (demoMode) renderRoster(state, section);
+  else if (!pagePlatform) renderSchoolTermManager(section);
   renderRecords(state);
   if (!demoMode && (!usesSidebar || pagePlatform === 'semester') && !$('semester-tools')) {
     mountSemesterEditor(section, backend.semesters, current, dateLabel);
   }
   if (demoMode) renderArchives(state, section);
   renderHistory(state, section, 'review');
+}
+
+function renderSchoolTermManager(section) {
+  if ($('open-term-form')) return;
+  const term = activeSchoolTerm();
+  section.insertAdjacentHTML('afterbegin',
+    '<section id="school-term-manager" aria-labelledby="school-term-title"><h2 id="school-term-title">學期管理</h2>' +
+    '<p>目前學期：' + html(term.label) + (term.start ? '（' + term.start + ' 至 ' + term.end + '）' : '') + '</p>' +
+    '<details><summary>開啟新學期</summary><p>保留名冊、帳號和綁定。作業、成績、出缺席與獎勵從新的學期開始，舊學期仍可查閱。</p>' +
+    '<form id="open-term-form" class="fields"><label class="wide-field">新學期名稱<input name="label" maxlength="60" required></label>' +
+    '<label>開始日期<input type="date" name="start" required></label><label>結束日期<input type="date" name="end" required></label>' +
+    '<button class="button primary" type="submit">確認開啟新學期</button><p id="school-term-status" role="status"></p></form></details></section>');
+  const form = $('open-term-form');
+  form.elements.start.value = dateInTaipei();
+  form.onsubmit = event => {
+    event.preventDefault();
+    const values = new FormData(form);
+    const status = $('school-term-status');
+    let next;
+    try { next = nextSchoolTerm(values, schoolCalendar); }
+    catch (error) { status.textContent = error.message; return; }
+    if (!window.confirm('確定開啟「' + next.label + '」？目前學期將轉為歷史學期。')) return;
+    const button = event.submitter;
+    button.disabled = true;
+    status.textContent = '正在開啟新學期…';
+    backend.schoolTerms.open(values, schoolCalendar.active).then(() => location.assign('/')).catch(error => {
+      status.textContent = error.code ? '無法開啟新學期，請重新整理後再試。' : error.message;
+      button.disabled = false;
+    });
+  };
 }
 
 function demoPlatformDraft(studentId, feature) {
@@ -514,7 +552,7 @@ function renderRecords(state) {
       status.textContent = id ? '載入紀錄中…' : '';
       if (!id) return;
       try {
-        const value = demoMode ? demo.records[id]?.[key] || '' : await backend.readRecord(id, key);
+        const value = demoMode ? demo.records[id]?.[key] || '' : await backend.readRecord(id, key, schoolCalendar.active);
         if (request !== recordLoad || !form.isConnected) return;
         publishedText = text.value = value;
         text.disabled = save.disabled = false;
@@ -527,7 +565,7 @@ function renderRecords(state) {
       }
       if (key !== 'attendance' || !source) return;
       try {
-        const value = demoMode ? demoPlatformDraft(id, key) : await backend.readDraft(key, {...source, id});
+        const value = demoMode ? demoPlatformDraft(id, key) : await backend.readDraft(key, {...source, id}, activeSchoolTerm());
         if (request !== recordLoad || !form.isConnected) return;
         platformDraft = value || '';
         showPublicationStatus();
@@ -544,7 +582,7 @@ function renderRecords(state) {
       const source = current().roster[student.value];
       if (!source) return;
       perform(draft, async () => {
-        const value = await backend.readDraft(feature.value, {...source, id: student.value});
+        const value = await backend.readDraft(feature.value, {...source, id: student.value}, activeSchoolTerm());
         if (request !== recordLoad || !form.isConnected) return;
         if (!value) { status.textContent = '平台沒有可帶入的個人資料。'; return; }
         if (text.value && !window.confirm('以平台草稿取代目前編輯欄內容？已發布紀錄會保留到你按下儲存。')) return;
@@ -560,7 +598,7 @@ function renderRecords(state) {
         if (demoMode) {
           (demo.records[id] ??= {})[key] = value;
           saveDemo();
-        } else await backend.changeRecord(id, key, form.dataset.archive, value);
+        } else await backend.changeRecord(id, key, form.dataset.archive, value, undefined, schoolCalendar.active);
         if (student.value === id && feature.value === key) await loadRecord();
         notice('已發布個人紀錄。');
       });
@@ -572,7 +610,7 @@ function renderRecords(state) {
         if (demoMode) {
           delete demo.records[id]?.[key];
           saveDemo();
-        } else await backend.changeRecord(id, key, form.dataset.archive);
+        } else await backend.changeRecord(id, key, form.dataset.archive, undefined, undefined, schoolCalendar.active);
         if (student.value === id && feature.value === key) await loadRecord();
         notice('已撤下個人紀錄。');
       });
@@ -580,14 +618,14 @@ function renderRecords(state) {
     mountBatchPublisher($('management'), personalFeatures, async feature => {
       const students = Object.entries(current().roster).filter(([, student]) => student.name)
         .map(([id, student]) => ({...student, id})).sort((a, b) => Number(a.seat) - Number(b.seat));
-      if (!demoMode) return backend.previewBatch(feature, students);
+      if (!demoMode) return backend.previewBatch(feature, students, activeSchoolTerm());
       return students.map(student => {
         const text = demo.records[student.id]?.[feature];
         return {student, draft: demoPlatformDraft(student.id, feature),
           published: text ? {text, updatedAt: demo.publishedAt?.[student.id]?.[feature]} : null};
       });
     }, async (feature, rows) => {
-      if (!demoMode) return backend.publishBatch(feature, rows);
+      if (!demoMode) return backend.publishBatch(feature, rows, schoolCalendar.active);
       const results = rows.map(({student, draft, published}) => {
         if (!demo.roster[student.id]?.name || (demo.records[student.id]?.[feature] || '') !== (published?.text || '')) {
           return {id: student.id, error: 'record-changed'};
@@ -691,7 +729,7 @@ function syncFamilySemester(state) {
 }
 
 function openFeature(id) {
-  if (!access(id)) return;
+  if (!access(id) || (!demoMode && personal(id) && !calendarReady)) return;
   $('feature-content').classList.remove('record-content');
   const state = current();
   const destination = platformPath(id, state.admin);
@@ -738,14 +776,16 @@ function openFeature(id) {
     else {
       $('feature-content').textContent = '載入個人紀錄中…';
       const studentId = activeStudent;
+      const term = selectedSchoolTerm();
+      termButtons($('record-term-picker'), schoolCalendar, term, termId => termUrl(portalPath(id), termId));
       featureSubscription = backend.watchRecord(studentId, id, (value, updatedAt) => {
         if (activeFeature !== id || activeStudent !== studentId || current() !== state || !access(id)) return;
         showRecord(value);
         if (updatedAt) {
-          setRecordSeen(state.user.uid, studentId, id, eventTime(updatedAt));
+          setRecordSeen(state.user.uid, studentId, id, eventTime(updatedAt), term.id);
           renderHome(state);
         }
-      }, reportReadError);
+      }, reportReadError, term.id);
     }
   } else if (!demoMode) {
     $('feature-content').textContent = '載入班級內容…';
@@ -816,12 +856,12 @@ function renderPosts(posts) {
   }));
 }
 
-function recordSeenKey(uid, studentId, feature) {
-  return 'class-accounts-seen:' + JSON.stringify([uid, studentId, feature]);
+function recordSeenKey(uid, studentId, feature, term = legacyTerm) {
+  return 'class-accounts-seen:' + JSON.stringify(term === legacyTerm ? [uid, studentId, feature] : [uid, studentId, feature, term]);
 }
 
-function recordSeen(uid, studentId, feature) {
-  const key = recordSeenKey(uid, studentId, feature);
+function recordSeen(uid, studentId, feature, term) {
+  const key = recordSeenKey(uid, studentId, feature, term);
   if (!seenRecords.has(key)) {
     try { seenRecords.set(key, Number(localStorage.getItem(key)) || 0); }
     catch { return 0; }
@@ -829,9 +869,9 @@ function recordSeen(uid, studentId, feature) {
   return seenRecords.get(key);
 }
 
-function setRecordSeen(uid, studentId, feature, time) {
-  if (time <= recordSeen(uid, studentId, feature)) return;
-  const key = recordSeenKey(uid, studentId, feature);
+function setRecordSeen(uid, studentId, feature, time, term) {
+  if (time <= recordSeen(uid, studentId, feature, term)) return;
+  const key = recordSeenKey(uid, studentId, feature, term);
   seenRecords.set(key, time);
   try { localStorage.setItem(key, String(time)); }
   catch { /* The current tab still tracks the last read time. */ }
@@ -839,7 +879,7 @@ function setRecordSeen(uid, studentId, feature, time) {
 
 function syncHomeWatches(state, me) {
   const id = me?.status === 'approved' ? me.studentId : '';
-  const scope = [demoMode, state.ready, state.user?.uid, state.admin, id].join(':');
+  const scope = [demoMode, state.ready, state.user?.uid, state.admin, id, schoolCalendar.active].join(':');
   const sources = new Map();
   if (backend && !demoMode && state.ready) {
     if (policyReady && access('contact', state)) {
@@ -848,8 +888,8 @@ function syncHomeWatches(state, me) {
     if (id && !state.admin) {
       sources.set('student', (next, fail) => backend.watchBoundStudent(id, next, fail));
       for (const [feature] of personalFeatures) {
-        if (policyReady && access(feature, state)) {
-          sources.set(feature, (next, fail) => backend.watchRecordTime(id, feature, next, fail));
+        if (policyReady && calendarReady && access(feature, state)) {
+          sources.set(feature, (next, fail) => backend.watchRecordTime(id, feature, next, fail, schoolCalendar.active));
         }
       }
     }
@@ -927,7 +967,8 @@ function renderHome(state) {
   bound.hidden = !studentId;
   updateText(bound, !studentId ? '' : student?.name ? '目前查看：' + student.name + '（' + student.seat + ' 號）' :
     student === unavailable ? '目前無法確認綁定的學生。' : '正在確認綁定的學生…');
-  $('admin-shortcuts').hidden = !state.admin || !state.ready;
+  $('admin-shortcuts').hidden = !state.admin || !state.ready || (!demoMode && !calendarReady);
+  $('term-shortcut').hidden = demoMode;
   const pending = Object.values(state.applications).filter(application => application.status === 'pending').length;
   $('pending-applications').textContent = '待審核申請' + (state.admin && state.ready ? '（' + pending + '）' : '');
   renderToday(state);
@@ -959,7 +1000,7 @@ function renderHome(state) {
       const timestamp = demoMode ? (demo.records[studentId]?.[id] ? demo.publishedAt?.[studentId]?.[id] || demoPublishedAt : null) :
         homeWatches.get(id)?.value;
       const time = timestamp && timestamp !== unavailable ? eventTime(timestamp) : 0;
-      const isNew = time && recordSeen(state.user.uid, studentId, id) < time;
+      const isNew = time && recordSeen(state.user.uid, studentId, id, demoMode ? legacyTerm : schoolCalendar.active) < time;
       updateMarkup(badge, time ? (isNew ? '<span class="publication-badge">有新紀錄</span>' : '') +
         '<time datetime="' + new Date(time).toISOString() + '">發布於 ' + html(dateLabel(time)) + '</time>' :
         timestamp === unavailable ? '暫時無法確認發布狀態' : timestamp === null ? '尚未發布' : '正在確認發布狀態…');
@@ -995,7 +1036,7 @@ function render() {
   renderManagement(state);
   syncHomeWatches(state, me);
   renderHome(state);
-  if (requestedPlatform && !demoMode && state.ready && policyReady) {
+  if (requestedPlatform && !demoMode && state.ready && policyReady && calendarReady) {
     const id = requestedPlatform;
     const feature = features.find(([key]) => key === id);
     if (feature && access(id, state)) {
@@ -1017,6 +1058,7 @@ function closeFeature() {
   featureSubscription?.();
   featureSubscription = undefined;
   $('feature-content').replaceChildren();
+  $('record-term-picker').replaceChildren();
   if ($('feature-dialog').open) $('feature-dialog').close();
 }
 
@@ -1075,6 +1117,18 @@ render();
 try {
   const { connect } = await import('./firebase-preview.js');
   backend = await connect();
+  backend.schoolTerms.watch(calendar => {
+    if (calendarReady && calendar.active !== schoolCalendar.active && !demoMode) {
+      location.reload();
+      return;
+    }
+    schoolCalendar = calendar;
+    calendarReady = true;
+    if (!demoMode) render();
+  }, error => {
+    reportReadError(error);
+    notice('無法確認目前學期，請重新整理。');
+  });
   backend.watchPolicy(policy => {
     policyReady = true;
     live.policy = policy || emptyPolicy();

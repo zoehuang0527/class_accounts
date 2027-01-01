@@ -1,3 +1,4 @@
+import { blankCalendar, dateInTerm, legacyTerm, termContext, termPath } from './school-terms.js';
 import { dateInTaipei } from './homepage.js';
 import { gradeItems, platformEntries } from './platform-records.js';
 import { legacySeat, studentValue } from './student-links.js';
@@ -134,23 +135,34 @@ export function draftComments(data) {
   };
 }
 
-export async function readSemesterSources(store, db, uid, period) {
-  const read = (...path) => platformEntries(store, db, ...path);
-  const user = ['users', uid];
-  const contact = read('entries');
-  const grade = async feature => gradeItems(feature, ...await Promise.all([
-    contact, read(feature + 'ContactProgress'), read(feature + 'ManualItems'), read(feature + 'Archives'),
-  ]));
-  const [days, legacy, award, homework, score] = await Promise.all([
-    read(...user, 'days'), read(...user, 'students'), read('classrooms', uid, 'adjustments'), grade('homework'), grade('score'),
-  ]);
-  const relevant = days.filter(day => day.id >= period.start && day.id <= period.through);
-  const attendance = [];
-  for (let offset = 0; offset < relevant.length; offset += 12) {
-    const part = await Promise.all(relevant.slice(offset, offset + 12).map(async day => ({date: day.id, roster: day.students,
-      records: new Map((await read(...user, 'days', day.id, 'attendance')).map(item => [item.id, item]))})));
-    attendance.push(...part);
-  }
-  award.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
-  return {attendance, legacyAttendance: new Map(legacy.map(item => [String(item.seat), item])), award, homework, score};
+export async function readSemesterSources(store, db, uid, period, calendar = blankCalendar) {
+  const contact = await platformEntries(store, db, 'entries');
+  const scopes = [termContext(calendar, legacyTerm), ...calendar.terms].filter(term =>
+    (!term.start || term.start <= period.through) && (!term.end || term.end >= period.start) &&
+    (!term.before || term.before > period.start));
+  const sets = await Promise.all(scopes.map(async term => {
+    const read = (...path) => platformEntries(store, db, ...termPath(term.id, ...path));
+    const user = ['users', uid];
+    const grade = async feature => gradeItems(feature, contact.filter(item => dateInTerm(item.eventDate, term)),
+      ...await Promise.all([read(feature + 'ContactProgress'), read(feature + 'ManualItems'), read(feature + 'Archives')]));
+    const [days, legacy, award, homework, score] = await Promise.all([
+      read(...user, 'days'), term.id === legacyTerm ? read(...user, 'students') : [],
+      read('classrooms', uid, 'adjustments'), grade('homework'), grade('score'),
+    ]);
+    const relevant = days.filter(day => day.id >= period.start && day.id <= period.through && dateInTerm(day.id, term));
+    const attendance = [];
+    for (let offset = 0; offset < relevant.length; offset += 12) {
+      const part = await Promise.all(relevant.slice(offset, offset + 12).map(async day => ({date: day.id, roster: day.students,
+        records: new Map((await read(...user, 'days', day.id, 'attendance')).map(item => [item.id, item]))})));
+      attendance.push(...part);
+    }
+    // Reward reversals must remain linked to the original event within their own ledger.
+    const scopeId = term.id + '/';
+    return {attendance, legacy, award: award.map(item => ({...item, id:scopeId + item.id,
+      ...(item.undoOf ? {undoOf:scopeId + item.undoOf} : {})})), homework, score};
+  }));
+  const combined = name => sets.flatMap(set => set[name]);
+  const award = combined('award').sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+  return {attendance:combined('attendance'), legacyAttendance:new Map(combined('legacy').map(item => [String(item.seat), item])),
+    award, homework:combined('homework'), score:combined('score')};
 }

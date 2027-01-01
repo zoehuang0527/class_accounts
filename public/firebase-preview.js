@@ -1,3 +1,5 @@
+import { schoolTermStorage } from './school-term-storage.js';
+import { blankCalendar, termPath } from './school-terms.js';
 import { semesterStorage } from './semester-storage.js';
 
 export async function connect() {
@@ -22,7 +24,8 @@ export async function connect() {
   const slot = seat => document('rosterSlots', seat);
   const board = document('classRoleBoards', 'current');
   const sharedChart = document('classShared', 'chart');
-  const record = (id, feature) => store.doc(db, 'students', id, 'records', feature);
+  const record = (id, feature, term) => store.doc(db, ...termPath(term, 'students', id, 'records', feature));
+  const schoolTerms = schoolTermStorage(store, db, watchDocument);
   const emptyQuota = {student: '', parent1: '', parent2: ''};
 
   async function occupant(transaction, seat) {
@@ -150,8 +153,10 @@ export async function connect() {
         throw new Error('seat-changed');
       }
       const quota = document('studentAccounts', id);
-      const [slots, roleBoard, chart, ...records] = await Promise.all([quota, board, sharedChart, ...features.map(feature => record(id, feature))]
-        .map(ref => transaction.get(ref)));
+      const calendar = (await transaction.get(document('settings', 'termCalendar'))).data() || blankCalendar;
+      const active = calendar.active;
+      const [slots, roleBoard, chart, ...records] = await Promise.all([quota, board, sharedChart,
+        ...features.map(feature => record(id, feature, active))].map(ref => transaction.get(ref)));
       const bound = new Set(Object.values(slots.data() || {}).filter(Boolean));
       const ids = new Set([...bound, ...related.flatMap(snapshot => snapshot.docs.map(item => item.id))]);
       const applications = await Promise.all([...ids].map(uid => transaction.get(document('applications', uid))));
@@ -194,11 +199,11 @@ export async function connect() {
     });
   }
 
-  function changeRecord(id, feature, expectedArchive, text, published) {
+  function changeRecord(id, feature, expectedArchive, text, published, term) {
     return store.runTransaction(db, async transaction => {
       const student = (await transaction.get(roster(id))).data();
       if (!student.name || (student.archiveId || '') !== expectedArchive) throw new Error('seat-changed');
-      const ref = record(id, feature);
+      const ref = record(id, feature, term);
       if (published !== undefined) {
         const current = (await transaction.get(ref)).data();
         if ((current?.text || '') !== (published?.text || '') ||
@@ -211,23 +216,23 @@ export async function connect() {
     });
   }
 
-  async function readDrafts(feature, students) {
+  async function readDrafts(feature, students, term) {
     const { personalDrafts } = await import('./platform-records.js');
-    return personalDrafts(store, db, auth.currentUser.uid, feature, students);
+    return personalDrafts(store, db, auth.currentUser.uid, feature, students, term);
   }
 
-  async function previewBatch(feature, students) {
+  async function previewBatch(feature, students, term) {
     const [drafts, published] = await Promise.all([
-      readDrafts(feature, students),
-      Promise.all(students.map(student => store.getDocFromServer(record(student.id, feature)))),
+      readDrafts(feature, students, term),
+      Promise.all(students.map(student => store.getDocFromServer(record(student.id, feature, term?.id)))),
     ]);
     return students.map((student, index) => ({student, draft: drafts[student.id],
       published: published[index].data() || null}));
   }
 
-  async function publishBatch(feature, rows) {
+  async function publishBatch(feature, rows, term) {
     const settled = await Promise.allSettled(rows.map(({student, draft, published}) =>
-      changeRecord(student.id, feature, student.archiveId || '', draft, published)));
+      changeRecord(student.id, feature, student.archiveId || '', draft, published, term)));
     return settled.map((result, index) => ({id: rows[index].student.id,
       ...result.status === 'rejected' && {error: result.reason.message}}));
   }
@@ -272,7 +277,8 @@ export async function connect() {
 
   return {
     watchUser: callback => authApi.onAuthStateChanged(auth, callback),
-    semesters: semesterStorage(store, db, watchDocument),
+    semesters: semesterStorage(store, db, watchDocument, schoolTerms),
+    schoolTerms,
     watchNavigationAccount, watchPlatformAccount, watchShared,
     signIn: () => authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider()),
     signOut: () => authApi.signOut(auth),
@@ -295,16 +301,16 @@ export async function connect() {
       snap => callback(snap.docs.map(doc => ({id: doc.id, ...doc.data()}))), error),
     watchReviews: (callback, error) => recent('reviewEvents', callback, error),
     watchRosterEvents: (callback, error) => recent('rosterEvents', callback, error),
-    readDraft: async (feature, student) => {
-      const drafts = await readDrafts(feature, [student]);
+    readDraft: async (feature, student, term) => {
+      const drafts = await readDrafts(feature, [student], term);
       return drafts[student.id];
     },
     previewBatch, publishBatch,
-    readRecord: async (id, feature) =>
-      (await store.getDocFromServer(store.doc(db, 'students', id, 'records', feature))).data()?.text || '',
-    watchRecord: (id, feature, callback, error) => watchDocument(record(id, feature),
+    readRecord: async (id, feature, term) =>
+      (await store.getDocFromServer(record(id, feature, term))).data()?.text || '',
+    watchRecord: (id, feature, callback, error, term) => watchDocument(record(id, feature, term),
       data => callback(data?.text || '', data?.updatedAt), error),
-    watchRecordTime: (id, feature, callback, error) => watchDocument(record(id, feature),
+    watchRecordTime: (id, feature, callback, error, term) => watchDocument(record(id, feature, term),
       data => callback(data?.updatedAt || null), error),
     changeRecord,
     savePolicy: policy => store.setDoc(permissions, policy),

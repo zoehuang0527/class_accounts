@@ -57,11 +57,12 @@ export function testRules(source) {
 ${resetAccess}
 ${resetQueries}
 `;
-  const names = ['admins', 'testMaintenance', ...resetGroups];
+  const names = ['admins', 'testMaintenance', 'schoolTerms', ...resetGroups];
   const collectionSegments = new RegExp('/(' + names.join('|') + ')(?=/|\\s|$)', 'g');
   return existing.replace(/\n  }\s*}\s*$/, () => testOnlyRules + '  }\n}\n')
     .replace(/match \/[^\s]+|\/databases\/\$\(database\)\/documents\/[^\s;,)]*(?:\)[^\s;,)]*)*/g,
       path => path.replace(collectionSegments, '/' + prefix + '$1'))
+    .replaceAll('/schoolTerms/$(', '/' + prefix + 'schoolTerms/$(')
     .replace(/'((?:score|homework)(?:ContactProgress|ManualItems|Archives))'/g, "'" + prefix + "$1'")
     .replace(/prefix\(\) \+ '(Archives|ManualItems|ContactProgress)'/g, "'" + prefix + "' + prefix() + '$1'");
 }

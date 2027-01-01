@@ -1,8 +1,11 @@
 import { connect } from './firebase-preview.js';
-import { canUseFeature, features, platformPath, portalPath } from './platforms.js';
+import { canUseFeature, features, personal, platformPath, portalPath } from './platforms.js';
+import { termUrl } from './school-terms.js';
 
 const body = document.body;
-const query = new URLSearchParams(location.search).get('platform');
+const params = new URLSearchParams(location.search);
+const query = params.get('platform');
+const term = params.get('term');
 const page = body.dataset.classNav === 'home' && query ? query : body.dataset.classNav;
 const toolbar = document.querySelector('[data-class-toolbar]');
 const toolbarInner = toolbar.querySelector(':scope > :is(.header-inner, .header-content, .topbar-inner)') || toolbar;
@@ -30,7 +33,10 @@ function render(account) {
   if (account?.admin) links.push(['roster', '學生名單', portalPath('roster')]);
   if (account) {
     for (const [id, label] of features) {
-      if (canUseFeature(id, account)) links.push([id, label, platformPath(id, account.admin) || portalPath(id)]);
+      if (canUseFeature(id, account)) {
+        const href = platformPath(id, account.admin) || portalPath(id);
+        links.push([id, label, term && personal(id) ? termUrl(href, term) : href]);
+      }
     }
   }
   const signature = JSON.stringify(links);

@@ -132,6 +132,28 @@ main[data-feature-page] #feature-dialog[open] {
 main[data-feature-page] .dialog-close { display: none; }
 main[data-roster-page] > :not(#roster-page, #notice) { display: none; }
 
+.platform-term-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  max-width: var(--class-content-width);
+  margin: 8px auto 0;
+  padding-inline: var(--class-gutter);
+}
+.platform-term-controls:empty, #record-term-picker:empty { display: none; }
+#record-term-picker { margin-bottom: 10px; }
+.school-term-selector { display: inline-flex; align-items: center; gap: 6px; }
+.school-term-selector select { width: auto; max-width: min(65vw, 22rem); }
+.school-term-history { margin-inline-start: 6px; font-size: .85rem; }
+#school-term-manager { margin-bottom: 20px; }
+#school-term-manager summary { cursor: pointer; font-weight: 700; }
+[data-term-history] :is(#new-item, #mark-all, #edit-item, #archive-item, #restore-item,
+  #submit-missing, #roster-actions, #history-add, #open-add, #open-import, #open-growth,
+  #mobile-adjust, .adjustment, .archive-button, #records [aria-label^="撤銷"], [data-restore], [data-history-edit]) {
+  display: none !important;
+}
+
 [data-class-nav="award"] #nav {
   margin: 0 0 12px;
   gap: 6px;

@@ -1,4 +1,5 @@
-const linksImport = "import { bySeat, projectGrades, stableGradeChanges, archiveFields } from '/student-links.js';\n";
+const linksImport = "import { bySeat, projectGrades, stableGradeChanges, archiveFields } from '/student-links.js';\n" +
+  "import { dateInTerm, platformTerm, termPath } from '/school-terms.js';\n";
 
 export function adaptGrades(root, platform, {edit, replace}) {
   edit(root, 'data.js', source => {
@@ -9,7 +10,17 @@ export function adaptGrades(root, platform, {edit, replace}) {
   });
   edit(root, 'firebase.js', source => {
     source = linksImport + source;
-    source = replace(source, "entries: collection(db, 'entries'),", "entries: collection(db, 'entries'),\n    roster: collection(db, 'students'),");
+    source = replace(source, "entries: collection(db, 'entries'),", "entries: collection(db, 'entries'),\n" +
+      "    roster: platformTerm.writable ? collection(db, 'students') : doc(db, 'schoolTermRosters', platformTerm.id),");
+    source = source.replace(/collection\(db, '((?:score|homework)(?:ContactProgress|ManualItems|Archives))'\)/g,
+      "collection(db, ...termPath(platformTerm.id, '$1'))");
+    source = replace(source, "snapshots.set(name, snapshot.docs.map((item) => ({ key: item.id, data: item.data({ serverTimestamps: 'estimate' }) })));",
+      "snapshots.set(name, name === 'roster' && !platformTerm.writable\n" +
+      "          ? (snapshot.data()?.students || []).map(item => ({key:item.id, data:item}))\n" +
+      "          : snapshot.docs.map(item => ({key:item.id, data:item.data({serverTimestamps:'estimate'})})));");
+    source = replace(source, "snapshots.get('entries').map(({ key, data }) => ({ ...data, id: key }))",
+      "snapshots.get('entries').filter(({data}) => dateInTerm(data.eventDate, platformTerm))\n" +
+      "            .map(({key, data}) => ({...data, id:key}))");
     source = replace(source, 'let stopRole;', 'let stopRole;\n  let roster = {};');
     source = replace(source, "const progress = new Map", `roster = bySeat(snapshots.get('roster').map(({key, data}) => ({id: key, ...data})));
         callbacks.roster(Object.keys(roster));
@@ -67,6 +78,12 @@ export function adaptGrades(root, platform, {edit, replace}) {
     edit(root, 'index.html', source => replace(source, '<span>共 30 位</span>', '<span id="roster-count">共 36 位</span>'));
   }
   edit(root, 'app.js', source => {
+    source = "import { platformTerm } from '/school-terms.js';\n" + source;
+    source = replace(source, 'if (isLocal && !emulate) {',
+      'if (isLocal && !emulate && !document.querySelector(\'script[data-platform][data-entry]\')) {');
+    source += "\nfor (const field of document.querySelectorAll('#item-form input[type=date]')) {\n" +
+      "  if (platformTerm.start) field.min = platformTerm.start;\n" +
+      "  if (platformTerm.end) field.max = platformTerm.end;\n}\n";
     source = replace(source, 'loading: true };', 'loading: true, activeSeats: new Set(students) };');
     source = replace(source, 'store = connect(config, emulate, {', `store = connect(config, emulate, {
       roster(seats) {
@@ -92,13 +109,13 @@ export function adaptGrades(root, platform, {edit, replace}) {
       source = replace(source, 'for (const student of students) counts', 'for (const student of state.activeSeats) counts');
       source = replace(source, 'submittedChanges(item.statuses)', 'submittedChanges(item.statuses, state.activeSeats)');
       source = replace(source, "score.disabled = state.busy || isArchive || status === 'absent';",
-        "score.parentElement.hidden = !state.activeSeats.has(student);\n    score.disabled = score.parentElement.hidden || state.busy || isArchive || status === 'absent';");
+        "score.parentElement.hidden = !state.activeSeats.has(student);\n    score.disabled = !platformTerm.writable || score.parentElement.hidden || state.busy || isArchive || status === 'absent';");
       source = replace(source, 'correction.disabled = state.busy || isArchive;',
-        'correction.disabled = score.parentElement.hidden || state.busy || isArchive;');
+        'correction.disabled = !platformTerm.writable || score.parentElement.hidden || state.busy || isArchive;');
     } else {
       source = replace(source, 'students.forEach((student) => { counts', 'state.activeSeats.forEach((student) => { counts');
       source = replace(source, 'select.disabled = state.busy || isArchive;',
-        'select.parentElement.hidden = !state.activeSeats.has(student);\n    select.disabled = select.parentElement.hidden || state.busy || isArchive;');
+        'select.parentElement.hidden = !state.activeSeats.has(student);\n    select.disabled = !platformTerm.writable || select.parentElement.hidden || state.busy || isArchive;');
     }
     return source;
   });
