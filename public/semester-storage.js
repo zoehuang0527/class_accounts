@@ -73,8 +73,25 @@ export function semesterStorage(store, db, watchDocument) {
     return data(ref);
   }
 
+  async function readArchivedTerms(studentId) {
+    const [published, drafts] = await Promise.all(['semesterSummaries', 'semesterDrafts'].map(name =>
+      store.getDocsFromServer(store.collection(db, 'students', studentId, name))));
+    const terms = new Map(drafts.docs.map(doc => [doc.id, {id: doc.id, draft: doc.data()}]));
+    await Promise.all(published.docs.map(async doc => {
+      const keys = Object.keys(sectionLabels);
+      const sections = await Promise.all(keys.map(key => data(sectionRef(studentId, doc.id, key))));
+      terms.set(doc.id, {
+        ...terms.get(doc.id),
+        id: doc.id,
+        published: doc.data(),
+        sections: Object.fromEntries(keys.map((key, index) => [key, sections[index]?.text])),
+      });
+    }));
+    return [...terms.values()].sort((a, b) => b.id.localeCompare(a.id));
+  }
+
   return {
-    preview, write, saveDraft,
+    preview, write, saveDraft, readArchivedTerms,
     watchTerms: (id, callback, error) => store.onSnapshot(store.collection(db, 'students', id, 'semesterSummaries'),
       {includeMetadataChanges:true}, snap => {
         if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) callback(snap.docs.map(doc => ({...doc.data(), id:doc.id})));

@@ -149,6 +149,9 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await setDoc(doc(admin, 'settings', 'permissions'), permissions);
     assert.equal((await getDocFromServer(summarySection(parent, 'seat-1', 'learningComment'))).data().text, 'learningComment for seat-1');
     const saved = await service.write(period, row);
+    const draftOnlyId = '2026-02-01_2026-06-30';
+    await service.saveDraft({id:draftOnlyId}, {...row, draft:undefined,
+      comments:{dailyComment:'Draft-only feedback', learningComment:''}});
     assert.equal(saved.draft.learningComment, 'New feedback');
     assert.equal((await getDocFromServer(summarySection(parent, 'seat-1', 'learningComment'))).data().text, 'New feedback');
     await assert.rejects(service.write(period, row), /重新預覽/);
@@ -188,6 +191,15 @@ test('platform access follows the pupil through a swap, archive and reuse', asyn
     await archiveBatch.commit();
     await denied(getDocFromServer(summarySection(parent, 'seat-1', 'score')));
     assert.ok((await getDocFromServer(summary(admin, 'seat-1'))).exists());
+    const archivedTerms = await service.readArchivedTerms('seat-1');
+    assert.equal(archivedTerms.length, 2);
+    assert.equal(archivedTerms[0].sections.learningComment, 'New feedback');
+    assert.equal(archivedTerms[0].draft.learningComment, 'New feedback');
+    assert.equal(archivedTerms[1].id, draftOnlyId);
+    assert.equal(archivedTerms[1].published, undefined);
+    assert.equal(archivedTerms[1].draft.dailyComment, 'Draft-only feedback');
+    await denied(getDocsFromServer(collection(parent, 'students', 'seat-1', 'semesterDrafts')));
+    assert.deepEqual(await service.readArchivedTerms('seat-3'), []);
     await denied(getDocFromServer(doc(parent, archive.path)));
     await denied(getDocFromServer(profile(parent, 'seat-1')));
     await denied(getDocFromServer(post(parent)));

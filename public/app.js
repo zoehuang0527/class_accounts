@@ -1,7 +1,7 @@
 import { canUseFeature, features, personal, platformPath, portalPath, requiresBinding } from './platforms.js';
 import { mountBatchPublisher, publicationStatus } from './batch-publish.js';
 import { dateInTaipei, homepageEntries } from './homepage.js';
-import { mountFamilySemester, mountSemesterEditor } from './semester-ui.js';
+import { mountArchivedSemester, mountFamilySemester, mountSemesterEditor } from './semester-ui.js';
 
 const personalFeatures = features.filter(([id]) => personal(id));
 const portalFeatures = () => demoMode ? features.filter(([id]) => id !== 'semester') : features;
@@ -626,7 +626,11 @@ function renderArchives(state, section) {
     section.insertAdjacentHTML('beforeend',
       '<h2 class="section-title">學生封存</h2><ul id="archives" class="review-list"></ul>');
   }
-  renderList('archives', state.archives || [], (entry, open) => {
+  const list = $('archives');
+  if (list.archiveEntries === state.archives && list.childElementCount) return;
+  list.archiveEntries = state.archives;
+  const archives = state.archives || [];
+  renderList('archives', archives, (entry, open) => {
     const accounts = Object.values(entry.applications).map(app => '<li>' + html(app.name) + ' · ' +
       roleNames[app.role] + ' · ' + html(app.email) + ' · ' + statusNames[app.status] + '</li>').join('');
     const records = personalFeatures.map(([id, label]) => entry.records[id] ?
@@ -636,8 +640,13 @@ function renderArchives(state, section) {
       html(entry.seat) + ' 號 · ' + html(entry.name) + ' · ' + html(dateLabel(entry.at)) + '</summary>' +
       '<p>封存人員 ' + html(entry.actor) + '</p>' + (records || '<p>無個人紀錄</p>') +
       '<h3>相關申請帳號</h3>' + (accounts ? '<ul>' + accounts + '</ul>' : '<p>無</p>') +
-      '<h3>原職務</h3><p>' + (roles.length ? html(roles.join('、')) : '無') + '</p></details></li>';
+      '<h3>原職務</h3><p>' + (roles.length ? html(roles.join('、')) : '無') + '</p>' +
+      (!demoMode && entry.studentId ? '<div data-archived-semester></div>' : '') + '</details></li>';
   }, '沒有封存紀錄。');
+  for (const [index, row] of [...list.children].entries()) {
+    const host = row.querySelector('[data-archived-semester]');
+    if (host) mountArchivedSemester(host, backend.semesters, archives[index].studentId, dateLabel);
+  }
 }
 
 function renderHistory(state, section, scope) {

@@ -16,6 +16,47 @@ function showSections(host, sections) {
   }));
 }
 
+export function mountArchivedSemester(host, service, studentId, dateLabel) {
+  const button = element('button', '查看舊學期總結與評語');
+  button.type = 'button';
+  button.className = 'button secondary';
+  const status = element('p');
+  status.setAttribute('role', 'status');
+  host.append(button, status);
+  button.onclick = async () => {
+    button.disabled = true;
+    status.textContent = '正在讀取舊學期資料…';
+    try {
+      const terms = await service.readArchivedTerms(studentId);
+      if (!host.isConnected) return;
+      status.textContent = terms.length ? '' : '這位學生沒有已發布的學期總結或已儲存的評語草稿。';
+      for (const {id, published, sections, draft} of terms) {
+        const [start, end] = id.split('_');
+        const term = element('details');
+        term.append(element('summary', (published ? published.label : '評語草稿') + ' · ' + start + ' 至 ' + end));
+        if (published) {
+          const content = element('div');
+          content.className = 'semester-sections';
+          showSections(content, sections);
+          term.append(element('p', '已發布的總結與評語 · ' + dateLabel(published.updatedAt)), content);
+        }
+        if (draft) {
+          const content = element('div');
+          content.className = 'semester-sections';
+          showSections(content, draft);
+          if (!content.childElementCount) content.textContent = '草稿沒有評語內容。';
+          term.append(element('p', '老師儲存的評語草稿 · ' + dateLabel(draft.updatedAt)), content);
+        }
+        host.append(term);
+      }
+      button.hidden = true;
+    } catch {
+      status.textContent = '暫時無法讀取舊學期資料，請再試一次。';
+      button.disabled = false;
+    }
+  };
+}
+
 export function mountFamilySemester(host, service, student, canView, dateLabel) {
   const sectionKeys = Object.keys(sectionPermissions).filter(key => sectionPermissions[key].every(canView));
   if (!sectionKeys.length) {
